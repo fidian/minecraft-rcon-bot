@@ -1,0 +1,4 @@
+config.yaml
+*.swp
+node_modules/
+dist/
