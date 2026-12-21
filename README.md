@@ -6,7 +6,7 @@ Currently available plugins:
 
 * afk-commands: When a player is considered AFK, run a set of commands.
 * bot-control: Ties the plugins together and configures the timeout for commands.
-* claimed-chunks: Shows a boss bar while a player is standing in a claimed chunk, read from the sign-scanning cron's markers files.
+* claimed-chunks: Flashes an action-bar message when a player enters or leaves a claimed chunk, read from the sign-scanning cron's markers files.
 * death-commands: When a player dies, run a set of commands.
 * initialize-commands: When the bot has connected to a server, run a set of commands.
 * player-afk: Tracks the player positions and considers them AFK if they haven't moved for a configurable amount of time.

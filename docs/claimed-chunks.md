@@ -1,32 +1,35 @@
 # claimed-chunks
 
-Shows a boss bar to any player who is standing in a claimed chunk, and hides it
-again when they leave. Claimed chunks are read from the BlueMap `markers.json`
-files produced by the server's sign-scanning cron job, and are reloaded
-automatically whenever those files change.
+Flashes a brief action-bar message (the text just above the hotbar) when a
+player crosses into or out of a claimed chunk:
 
-The boss bar is created once when the bot is ready and persists on the server.
-Players are added to / removed from the bar only when they cross a chunk
-boundary into or out of a claim, so it costs one command per crossing rather
-than a steady stream of updates.
+- Entering a claimed chunk shows the "entered" message once.
+- Leaving a claimed chunk shows the "left" message once.
+- Moving between two claimed chunks, or between two unclaimed chunks, shows
+  nothing.
+
+The action bar fades on its own after a couple of seconds; there is no
+persistent refresh, so it stays unobtrusive. Claimed chunks are read from the
+BlueMap `markers.json` files produced by the server's sign-scanning cron job
+and are reloaded automatically whenever those files change.
 
 ## Events
 
 Listens for:
 
-- `ready` — (re)creates and configures the boss bar.
-- `disconnected` — clears tracked state so stale viewers do not linger after a
-  reconnect.
-- `player-list:join` / `player-list:leave` — resets per-player state.
+- `disconnected` — clears tracked state so the next position update
+  re-establishes it after a reconnect.
+- `player-list:join` / `player-list:leave` — forgets per-player state. A player
+  who logs in while standing inside a claim sees the "entered" message once.
 - `player-position:update` — the heart of the plugin: when a player's chunk (or
-  dimension) changes, it checks whether the new chunk is claimed and shows or
-  hides the boss bar accordingly.
+  dimension) changes, it checks whether the new chunk is claimed and, if that
+  flips the player's claimed/unclaimed state, flashes the matching message.
 - `shutdown` — closes the filesystem watchers.
 
 Emits:
 
-- `stats:update` with `claimed-chunks:playersInClaim` (the number of players
-  currently seeing the boss bar).
+- `stats:update` with `claimed-chunks:playersInClaim` (the number of tracked
+  players currently standing in a claimed chunk).
 
 Requires the `player-list` and `player-position` plugins to be loaded so that
 join/leave and position events are produced.
@@ -43,23 +46,22 @@ Watching the directory (not the file) means it keeps working when the cron
 rewrites the file in place and when the weekly world-erase deletes and recreates
 it. If a file is temporarily missing, that dimension is treated as having no
 claims until it reappears. When the claim set changes, every tracked player is
-re-evaluated, so a chunk that becomes (un)claimed updates players who have not
-moved.
+re-evaluated, so a chunk that just became claimed or unclaimed flashes the
+matching message to a player standing in it even if they have not moved.
 
 ## Configuration
 
 ```yaml
 - import: "../plugins/claimed-chunks.js"
   config:
-      # The bossbar's resource-location id. Must be unique on the server.
-      # bossbarId: "minecraft:claimed_chunks"
-      # The label shown on the bar.
-      # text: "Chunk claimed"
-      # Color of the label text (a text-component color name or #hex).
-      # textColor: "gray"
-      # Fill color of the bar. One of: blue, green, pink, purple, red, white,
-      # yellow.
-      # barColor: "white"
+      # Action-bar text shown once when entering a claimed chunk.
+      # enterText: "Chunk claimed"
+      # Color of the enter message (a text-component color name or #hex).
+      # enterColor: "dark_green"
+      # Action-bar text shown once when leaving a claimed chunk.
+      # leaveText: "Chunk unclaimed"
+      # Color of the leave message (a text-component color name or #hex).
+      # leaveColor: "#8a6d3b"
       # Map of dimension id -> absolute path to that dimension's markers.json.
       # The defaults below match the NAS deployment.
       # claimFiles:
@@ -72,8 +74,10 @@ There are no replacement variables for this plugin.
 
 ## Notes
 
-- Vanilla boss bars only come in the seven colors listed above; there is no gray
-  bar, so the bar defaults to `white` while the **label text** is gray.
-- A boss bar is the only built-in, persistent, server-controlled HUD element.
-  Vanilla cannot draw a custom icon or image on a player's screen without a
-  resource pack.
+- The action bar ignores `/title times`; a message always fades after ~2–3
+  seconds regardless. That is why this plugin only flashes on transitions rather
+  than trying to keep a message pinned (which would require re-sending it every
+  second and would fight any other action-bar usage, such as a durability
+  readout).
+- Colors accept either a vanilla text-component color name (`dark_green`,
+  `gold`, `gray`, …) or a `#rrggbb` hex value.
