@@ -11,7 +11,7 @@
         "vanilla",
         "server"
     ],
-    "license": "SEE LICENSE IN LICENSE.md",
+    "license": "MIT",
     "author": "Tyler Akins <fidian@rumkin.com>",
     "homepage": "https://github.com/fidian/minecraft-rcon-bot#readme",
     "repository": {
