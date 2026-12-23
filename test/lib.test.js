@@ -92,16 +92,49 @@ test('loadConfig accepts YAML and JSON', async () => {
     await assert.rejects(loadConfig(bot, join(dir, 'missing')), /ENOENT/);
 });
 
-test('a YAML mistake does not print the password', async () => {
-    const path = await save(
-        'secret.yaml',
-        '- import: x\n  config:\n    password: hunter2\n   bad: [\n',
-    );
-    const { code, output } = await run([path]);
-    assert.equal(code, 1);
-    assert.match(output, /Invalid YAML in config: .* at line \d+/);
-    assert.ok(!output.includes('hunter2'));
-});
+for (const [name, lines] of [
+    ['bad indentation', '    password: hunter2\n   bad: [\n'],
+    ['an unquoted *', '    password: *hunter2\n'],
+    ['an unquoted !', '    password: !hunter2\n'],
+    ['an unquoted ! and text', '    password: !hunter2 more\n'],
+]) {
+    test(`a YAML mistake does not print the password: ${name}`, async () => {
+        const path = await save(
+            'secret.yaml',
+            `- import: x\n  config:\n${lines}`,
+        );
+        const { code, output } = await run([path]);
+        assert.equal(code, 1);
+        assert.match(
+            output,
+            /^Invalid YAML in config at line \d+, column \d+; quote values that start with special characters\n$/,
+        );
+        await assert.rejects(
+            loadConfig(bot, path),
+            (err) => err.cause === undefined && !err.stack.includes('hunter2'),
+        );
+    });
+}
+
+for (const [name, content] of [
+    [
+        'wrong type in plugin settings',
+        '- import: "../plugins/rcon.js"\n  config: { host: h, password: 8675309 }',
+    ],
+    [
+        'list in plugin settings',
+        '- import: "../plugins/rcon.js"\n  config: { host: h, password: ["8675309"] }',
+    ],
+    ['wrong structure', 'password: "8675309"'],
+    ['settings not a map', '- import: x\n  config: "8675309"'],
+]) {
+    test(`a validation error does not print the password: ${name}`, async () => {
+        const { code, output } = await run([await save('type.yaml', content)]);
+        assert.equal(code, 1);
+        assert.match(output, /expected|Invalid/);
+        assert.ok(!output.includes('8675309'));
+    });
+}
 
 test('loadPlugin reports plugins that cannot be used', async () => {
     const load = async (name, code, config = {}) =>

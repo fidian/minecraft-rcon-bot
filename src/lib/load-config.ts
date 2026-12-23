@@ -41,15 +41,14 @@ function parseYaml(content: string): unknown {
     try {
         return load(content, { schema: YAML_SCHEMA });
     } catch (err) {
-        if (err instanceof YAMLException) {
-            // The original error contains the text of the config file, which
-            // includes the RCON password. Do not expose it, even as a cause.
-            const where = err.mark
-                ? ` at line ${err.mark.line + 1}, column ${err.mark.column + 1}`
-                : '';
-            throw new Error(`Invalid YAML in config: ${err.reason}${where}`);
-        }
-
-        throw err;
+        // Never include the original error, its reason, or a cause. They can
+        // quote the config file, which includes the RCON password.
+        const mark = err instanceof YAMLException ? err.mark : undefined;
+        const where = mark
+            ? ` at line ${mark.line + 1}, column ${mark.column + 1}`
+            : '';
+        throw new Error(
+            `Invalid YAML in config${where}; quote values that start with special characters`,
+        );
     }
 }
