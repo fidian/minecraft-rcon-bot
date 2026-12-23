@@ -2,6 +2,8 @@
 
 Scans the list of connected players and emits events when players join or leave the server.
 
+Names that are not safe to use in commands are ignored with a warning. A name must be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
+
 ## Requires
 
 * `rcon` or similar connection to the server.

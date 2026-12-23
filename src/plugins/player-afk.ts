@@ -26,6 +26,10 @@ export default function register(
             clearTimeout(playersOnline.get(player));
             playersOnline.delete(player);
         }
+
+        if (playersAfk.delete(player)) {
+            updateStats();
+        }
     });
     botControl.on(
         'player-position:update',

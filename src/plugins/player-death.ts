@@ -12,14 +12,18 @@ interface PlayerDeathLocation {
     z: number;
 }
 
-type Timeout = ReturnType<typeof setTimeout>;
+// One stay on the server. Each has its own polling loop, so a player who leaves
+// and quickly rejoins does not end up with two.
+interface Visit {
+    timeout?: ReturnType<typeof setTimeout>;
+}
 
 export default function register(
     botControl: BotControl,
     configUntrusted: any,
 ): void {
     const debug = botControl.debugLogger('player-death');
-    const playersOnline = new Map<string, Timeout>();
+    const playersOnline = new Map<string, Visit>();
     const Config = z.object({
         updateIntervalDuration: z
             .string()
@@ -29,98 +33,85 @@ export default function register(
     });
     const config = Config.parse(configUntrusted);
 
-    botControl.on('player-list:join', async ({ player }) => {
+    botControl.on('player-list:join', ({ player }) => {
         debug('Watching player for death detection: %s', player);
-        playersOnline.set(
-            player,
-            setTimeout(() => update(player, null, true)),
-        );
+        const visit: Visit = {};
+        playersOnline.set(player, visit);
+        visit.timeout = setTimeout(() => update(player, visit, null, true));
     });
     botControl.on('player-list:leave', ({ player }) => {
         debug('Stopped watching player deaths: %s', player);
-
-        if (playersOnline.has(player)) {
-            clearTimeout(playersOnline.get(player));
-            playersOnline.delete(player);
-        }
+        clearTimeout(playersOnline.get(player)?.timeout);
+        playersOnline.delete(player);
     });
 
-    function watchPlayerDeathAgain(
-        player: string,
-        lastDeath: PlayerDeathLocation | null,
-    ) {
-        if (!playersOnline.has(player)) {
-            // Stop updating
-            return;
+    // Returns null when the player has never died.
+    function parseDeathLocation(response: string): PlayerDeathLocation | null {
+        if (response.startsWith('Found no elements matching')) {
+            return null;
         }
 
-        playersOnline.set(
-            player,
-            setTimeout(
-                () => update(player, lastDeath, false),
-                config.updateIntervalDuration,
-            ),
-        );
+        const { pos, dimension } = parseSnbtDataResponse(response).compound;
+        const [x, y, z] = pos.intArray;
+
+        return { dimension: dimension.string, x, y, z };
     }
 
     async function update(
         player: string,
+        visit: Visit,
         lastDeath: PlayerDeathLocation | null,
         isInitialUpdate: boolean,
     ) {
-        // Get current death count
+        function again(death: PlayerDeathLocation | null, isInitial: boolean) {
+            visit.timeout = setTimeout(
+                () => update(player, visit, death, isInitial),
+                config.updateIntervalDuration,
+            );
+        }
+
         // Sample result:
         // fidian has the following entity data: {pos: [I; 1170, 61, 47], dimension: "minecraft:overworld"}
-        const result = await botControl
-            .command(`data get entity "${player}" LastDeathLocation`)
-            .then(parseSnbtDataResponse)
-            .catch(() => null);
+        const location = await botControl
+            .command(`data get entity ${player} LastDeathLocation`)
+            .then(parseDeathLocation)
+            .catch(() => undefined);
 
-        if (!result) {
-            debug('Failed to get death location for player %s', player);
-            watchPlayerDeathAgain(player, lastDeath);
+        if (playersOnline.get(player) !== visit) {
+            // Stop updating
             return;
         }
 
-        const intArray = result.compound.pos.intArray;
-        const playerDeathLocation = {
-            dimension: result.compound.dimension.string,
-            x: intArray[0],
-            y: intArray[1],
-            z: intArray[2],
-        };
+        if (location === undefined) {
+            // Nothing was learned. In particular, do not mistake an old death
+            // for a new one when the initial update fails.
+            debug('Failed to get death location for player %s', player);
+            again(lastDeath, isInitialUpdate);
+            return;
+        }
 
         if (isInitialUpdate) {
             debug(
                 'Obtained initial death location for player %s: %o',
                 player,
-                playerDeathLocation,
+                location,
             );
-            watchPlayerDeathAgain(player, playerDeathLocation);
-            return;
-        }
-
-        if (
-            lastDeath === null ||
-            playerDeathLocation.x !== lastDeath.x ||
-            playerDeathLocation.y !== lastDeath.y ||
-            playerDeathLocation.z !== lastDeath.z ||
-            playerDeathLocation.dimension !== lastDeath.dimension
+        } else if (
+            location !== null &&
+            (location.x !== lastDeath?.x ||
+                location.y !== lastDeath.y ||
+                location.z !== lastDeath.z ||
+                location.dimension !== lastDeath.dimension)
         ) {
             debug(
                 'Player %s has died at a new location (previous: %o, current: %o)',
                 player,
                 lastDeath,
-                playerDeathLocation,
+                location,
             );
-            botControl.emit('player-death', {
-                ...playerDeathLocation,
-                player,
-            });
-            watchPlayerDeathAgain(player, playerDeathLocation);
-            return;
+            botControl.emit('player-death', { ...location, player });
         }
 
-        watchPlayerDeathAgain(player, lastDeath);
+        again(location, false);
     }
 }

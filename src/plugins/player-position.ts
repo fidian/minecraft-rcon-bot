@@ -18,7 +18,9 @@ export default function register(
     configUntrusted: any,
 ): void {
     const debug = botControl.debugLogger('player-position');
-    const playersOnline = new Set<string>();
+    // The value identifies one visit, so that a player who leaves and quickly
+    // rejoins does not end up with two polling loops.
+    const playersOnline = new Map<string, symbol>();
     const Config = z.object({
         updateIntervalDuration: z
             .string()
@@ -29,9 +31,10 @@ export default function register(
     const config = Config.parse(configUntrusted);
 
     botControl.on('player-list:join', ({ player }) => {
-        playersOnline.add(player);
+        const visit = Symbol(player);
+        playersOnline.set(player, visit);
         debug('Watching player location: %s', player);
-        watchPlayerLocation(player);
+        watchPlayerLocation(player, visit);
     });
     botControl.on('player-list:leave', ({ player }) => {
         debug('Stopped watching player location: %s', player);
@@ -40,19 +43,21 @@ export default function register(
 
     function watchPlayerLocationAgain(
         player: string,
+        visit: symbol,
         lastPosUpdate?: PlayerPositionUpdate,
     ) {
         setTimeout(
-            () => watchPlayerLocation(player, lastPosUpdate),
+            () => watchPlayerLocation(player, visit, lastPosUpdate),
             config.updateIntervalDuration,
         );
     }
 
     async function watchPlayerLocation(
         player: string,
+        visit: symbol,
         lastPosUpdate?: PlayerPositionUpdate,
     ) {
-        if (!playersOnline.has(player)) {
+        if (playersOnline.get(player) !== visit) {
             // Stop updating
             return;
         }
@@ -62,9 +67,17 @@ export default function register(
         const pos = await botControl
             .command(`data get entity ${player} Pos`)
             .then(parseSnbtDataResponse)
+            .then((res) => {
+                // Only capture integers
+                const [x, y, z] = res.list.map((item: { double: number }) =>
+                    Math.floor(item.double),
+                );
+
+                return [x, y, z].every(Number.isFinite) ? { x, y, z } : null;
+            })
             .catch(() => null);
 
-        if (!playersOnline.has(player)) {
+        if (playersOnline.get(player) !== visit) {
             // Stop updating
             return;
         }
@@ -77,16 +90,18 @@ export default function register(
             .then((res) => res.string)
             .catch(() => null);
 
-        if (!pos || !dimension) {
-            debug('Failed to get position or dimension for player %s', player);
-            watchPlayerLocationAgain(player, lastPosUpdate);
+        if (playersOnline.get(player) !== visit) {
+            // Stop updating
             return;
         }
 
-        // Only capture integers
-        const x = Math.floor(pos.list[0].double);
-        const y = Math.floor(pos.list[1].double);
-        const z = Math.floor(pos.list[2].double);
+        if (!pos || !dimension) {
+            debug('Failed to get position or dimension for player %s', player);
+            watchPlayerLocationAgain(player, visit, lastPosUpdate);
+            return;
+        }
+
+        const { x, y, z } = pos;
 
         if (
             lastPosUpdate?.x === x &&
@@ -114,6 +129,6 @@ export default function register(
             botControl.emit('player-position:update', lastPosUpdate);
         }
 
-        watchPlayerLocationAgain(player, lastPosUpdate);
+        watchPlayerLocationAgain(player, visit, lastPosUpdate);
     }
 }

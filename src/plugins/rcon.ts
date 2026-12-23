@@ -8,6 +8,16 @@ enum PacketType {
     LOGIN = 3,
 }
 
+// Minecraft uses this request ID to report a failed login.
+const AUTH_FAILED_ID = -1;
+
+// Request ID + type + two null terminators.
+const MIN_PACKET_LENGTH = 10;
+
+// Servers split responses into packets of about 4 KB, so this is generous. It
+// stops a broken or hostile server from filling up memory.
+const MAX_PACKET_LENGTH = 1024 * 1024;
+
 export default function register(
     botControl: BotControl,
     configUntrusted: any,
@@ -33,12 +43,14 @@ export default function register(
 
     let authenticated = false;
     let connected = false;
+    let disconnected = true; // True once the current socket is finished
     let socket: Socket;
     let authRequestId: number | null = null;
     let packetsSent = 0;
     let packetsReceived = 0;
     let carryoverBuffer = Buffer.alloc(0);
     let retryConnectionAttempts = 0;
+    let authTimeout: ReturnType<typeof setTimeout> | undefined;
 
     debug('Plugin loaded');
 
@@ -61,9 +73,9 @@ export default function register(
         //     4 bytes: length of the packet (excluding these 4 bytes)
         //     4 bytes: request ID (client-generated, can be used to match responses)
         //     4 bytes: packet type (2 for command, 3 for login, 0 for response, -1 for error)
-        //     N bytes: body (ISO-8859-1 encoded string)
+        //     N bytes: body (UTF-8 encoded string)
         //     2 bytes: null terminators (0x00 0x00)
-        const bodyBuffer = Buffer.from(body, 'latin1');
+        const bodyBuffer = Buffer.from(body, 'utf8');
 
         // requestId + type + body (null terminated string) + extra null
         const packetLength = 4 + 4 + bodyBuffer.length + 2;
@@ -86,12 +98,20 @@ export default function register(
     }
 
     function disconnect() {
+        if (disconnected) {
+            // Several socket events can report the same lost connection.
+            return;
+        }
+
         console.log('Disconnecting from server');
-        botControl.emit('rcon:disconnect');
+        disconnected = true;
         connected = false;
         authenticated = false;
+        carryoverBuffer = Buffer.alloc(0);
+        clearTimeout(authTimeout);
+        socket.destroy();
         emitStatus();
-        socket.end();
+        botControl.emit('rcon:disconnect');
     }
 
     function parsePacket(buffer: Buffer): number {
@@ -101,15 +121,25 @@ export default function register(
 
         const packetLength = buffer.readInt32LE(0);
 
+        if (
+            packetLength < MIN_PACKET_LENGTH ||
+            packetLength > MAX_PACKET_LENGTH
+        ) {
+            botControl.emit(
+                'rcon:error',
+                new Error(`Received invalid packet length ${packetLength}`),
+            );
+            disconnect();
+            return 0;
+        }
+
         if (buffer.length < 4 + packetLength) {
             return 0; // Not enough data to read the full packet
         }
 
         const requestId = buffer.readInt32LE(4);
         const type = buffer.readInt32LE(8);
-        const body = buffer
-            .slice(12, 12 + packetLength - 10)
-            .toString('latin1');
+        const body = buffer.subarray(12, 4 + packetLength - 2).toString('utf8');
         debug(`Receive packet (${type}) [${requestId}]: ${body}`);
         packetsReceived++;
         emitStatus();
@@ -117,7 +147,13 @@ export default function register(
         switch (type) {
             case PacketType.COMMAND:
                 // Server only sends "command" as a response to login
-                if (authRequestId !== requestId) {
+                if (authRequestId !== null && requestId === AUTH_FAILED_ID) {
+                    botControl.emit(
+                        'rcon:error',
+                        new Error('Authentication failed - invalid password'),
+                    );
+                    disconnect();
+                } else if (authRequestId !== requestId) {
                     botControl.emit(
                         'rcon:error',
                         new Error(
@@ -129,6 +165,9 @@ export default function register(
                     console.log('Authentication successful');
                     debug('Authentication successful');
                     authenticated = true;
+                    authRequestId = null;
+                    retryConnectionAttempts = 0;
+                    clearTimeout(authTimeout);
                     emitStatus();
                     botControl.emit('rcon:authenticate');
                 }
@@ -174,25 +213,19 @@ export default function register(
     });
     botControl.on('rcon:connect', () => {
         console.log('Connected to server, authenticating...');
-        debug('Setting up timeout for authentication:', config.timeoutDuration);
-        const timeoutHandle = setTimeout(() => {
+        debug(
+            'Setting up timeout for authentication: %d',
+            config.timeoutDuration,
+        );
+        authTimeout = setTimeout(() => {
             debug('Authentication timeout elapsed');
             botControl.emit('rcon:error', new Error('Authentication timeout'));
             disconnect();
         }, config.timeoutDuration);
-        const removeAuthenticateEvent = botControl.on(
-            'rcon:authenticate',
-            () => {
-                debug('Removing authentication timeout');
-                clearTimeout(timeoutHandle);
-                removeAuthenticateEvent();
-                retryConnectionAttempts = 0;
-            },
-        );
     });
     botControl.on('rcon:disconnect', () => {
         debug('Disconnected from server');
-        if (retryConnectionAttempts >= config.retryConnectionAttempts) {
+        if (retryConnectionAttempts < config.retryConnectionAttempts) {
             console.log(
                 'Disconnected from server, will reconnect in %d seconds...',
                 config.reconnectDelayDuration / 1000,
@@ -237,7 +270,11 @@ export default function register(
     botControl.on('rcon:start', () => {
         console.log(`Connecting to server ${config.host}:${config.port}...`);
         debug('Connecting to server: %s:%d', config.host, config.port);
-        socket = new Socket();
+        const thisSocket = new Socket();
+        socket = thisSocket;
+        disconnected = false;
+        // Events from an old socket must not affect a newer connection.
+        const isCurrent = () => socket === thisSocket && !disconnected;
         socket.on('connect', () => {
             connected = true;
             emitStatus();
@@ -250,23 +287,37 @@ export default function register(
             let fullBuffer = Buffer.concat([carryoverBuffer, buffer]);
             let consumedByteLength: number;
 
-            while ((consumedByteLength = parsePacket(fullBuffer))) {
-                fullBuffer = fullBuffer.slice(consumedByteLength);
+            while (
+                isCurrent() &&
+                (consumedByteLength = parsePacket(fullBuffer))
+            ) {
+                fullBuffer = fullBuffer.subarray(consumedByteLength);
             }
 
-            carryoverBuffer = fullBuffer;
+            if (isCurrent()) {
+                carryoverBuffer = fullBuffer;
+            }
         });
         socket.on('end', () => {
             botControl.emit('rcon:end');
-            disconnect();
+
+            if (isCurrent()) {
+                disconnect();
+            }
         });
         socket.on('error', (err) => {
             botControl.emit('rcon:error', err);
-            disconnect();
+
+            if (isCurrent()) {
+                disconnect();
+            }
         });
         socket.on('close', () => {
             botControl.emit('rcon:close');
-            disconnect();
+
+            if (isCurrent()) {
+                disconnect();
+            }
         });
         socket.connect({
             host: config.host,

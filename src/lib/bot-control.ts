@@ -97,7 +97,16 @@ export class BotControl {
             'Clearing command queue with %d pending commands',
             this.queuedCommands.length,
         );
-        for (const commandInfo of this.queuedCommands) {
+        const pending = new Set(this.queuedCommands);
+
+        // Commands already sent will never get a response on a new connection.
+        for (const commandInfo of [this.lastCommand, this.inFlightCommand]) {
+            if (commandInfo) {
+                pending.add(commandInfo);
+            }
+        }
+
+        for (const commandInfo of pending) {
             const err: NodeJS.ErrnoException = new Error(
                 'Command cancelled due to disconnection',
             );
@@ -220,7 +229,9 @@ export class BotControl {
         return command.replace(/\{(\w+)\}/g, (match, key) => {
             key = key.trim();
 
-            return key in parameters ? `${parameters[key]}` : match;
+            return Object.hasOwn(parameters, key)
+                ? `${parameters[key]}`
+                : match;
         });
     }
 
@@ -304,7 +315,6 @@ export class BotControl {
 
         if (this.inFlightCommand === commandInfo) {
             this.inFlightCommand = null;
-            this.lastCommand = null;
         }
 
         if (this.lastCommand === commandInfo) {
@@ -361,15 +371,18 @@ export class BotControl {
                             response.requestId,
                         );
 
+                        // Remember which command this is for. By the time
+                        // this fails, lastCommand may have changed.
+                        const waiting = this.lastCommand;
                         this.command('seed', { singlePacket: true }).catch(
                             () => {
                                 const err: NodeJS.ErrnoException = new Error(
                                     'Failed to execute follow-up command',
                                 );
                                 err.code = 'BOT_CONTROL_FOLLOW_UP_FAILED';
-                                err.cause = this.lastCommand;
-                                this.lastCommand?.reject(err);
-                                this.commandDone(this.lastCommand!);
+                                err.cause = waiting;
+                                waiting.reject(err);
+                                this.commandDone(waiting);
                             },
                         );
                     }
@@ -398,9 +411,9 @@ export class BotControl {
     }
 
     private updateStats() {
-        let totalListeners = 0;
+        this.activeListeners = 0;
         for (const eventName of this.events.eventNames() as (keyof BotEvents)[]) {
-            totalListeners += this.events.listenerCount(eventName);
+            this.activeListeners += this.events.listenerCount(eventName);
         }
         this.debug('Updated active listeners count: %d', this.activeListeners);
         this.emit('stats:update', {

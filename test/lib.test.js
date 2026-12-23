@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { fakeRcon } from './helpers/fake-rcon.js';
+import { answer, sleep, waitFor } from './helpers/util.js';
+import { BotControl, parseDuration } from '../dist/lib/bot-control.js';
+import { loadConfig } from '../dist/lib/load-config.js';
+import { loadPlugin } from '../dist/lib/load-plugin.js';
+
+let dir;
+before(async () => (dir = await mkdtemp(join(tmpdir(), 'rcon-bot-'))));
+after(() => rm(dir, { recursive: true }));
+
+async function save(name, content) {
+    const path = join(dir, name);
+    await writeFile(path, content);
+    return path;
+}
+
+const bot = new BotControl();
+const BIN = new URL('../dist/bin/bot.js', import.meta.url).pathname;
+const run = (args, options = {}) =>
+    new Promise((resolve) => {
+        const child = execFile(
+            process.execPath,
+            [BIN, ...args],
+            { timeout: 5000, ...options },
+            (err, stdout, stderr) =>
+                resolve({ code: err?.code ?? 0, output: stdout + stderr }),
+        );
+        options.onChild?.(child);
+    });
+
+test('parseDuration', () => {
+    assert.equal(parseDuration('1m 5s'), 65000);
+    assert.throws(() => parseDuration('soon'), /Invalid duration/);
+});
+
+test('commandTemplate only replaces known parameters', () => {
+    assert.equal(
+        bot.commandTemplate('{A} {B} {toString} {text:"$&"}', { A: '$&{B}' }),
+        '$&{B} {B} {toString} {text:"$&"}',
+    );
+});
+
+test('commandSequence runs commands, delays, callbacks, and guards', async () => {
+    const control = new BotControl();
+    const commands = answer(control, () => '');
+    let called = 0;
+    const items = ['a {N}', 10, () => called++, 'b'];
+    await control.commandSequence(items, { parameters: { N: 1 } });
+    assert.deepEqual(commands, ['a 1', 'b']);
+    assert.equal(called, 1);
+    assert.equal(items.length, 4);
+    await control.commandSequence(['c', 'd'], { guard: () => false });
+    assert.equal(commands.length, 2);
+    await control.commandSequence([]);
+});
+
+test('listeners can be removed', () => {
+    const control = new BotControl();
+    let count = 0;
+    const remove = control.on('connected', () => count++);
+    control.emit('connected');
+    remove();
+    control.emit('connected');
+    assert.equal(count, 1);
+});
+
+test('loadConfig accepts YAML and JSON', async () => {
+    const yaml = await save(
+        'ok.yaml',
+        '- import: a\n  config: &c\n    x: 1\n- import: b\n  config:\n    <<: *c\n- import: c\n  config:\n',
+    );
+    assert.deepEqual(await loadConfig(bot, yaml), [
+        { import: 'a', config: { x: 1 } },
+        { import: 'b', config: { x: 1 } },
+        { import: 'c', config: {} },
+    ]);
+    const json = await save('ok.json', '[{"import":"a"}]');
+    assert.deepEqual(await loadConfig(bot, json), [
+        { import: 'a', config: {} },
+    ]);
+    await assert.rejects(
+        loadConfig(bot, await save('bad.yaml', 'a: 1')),
+        /Invalid config/,
+    );
+    await assert.rejects(loadConfig(bot, join(dir, 'missing')), /ENOENT/);
+});
+
+test('a YAML mistake does not print the password', async () => {
+    const path = await save(
+        'secret.yaml',
+        '- import: x\n  config:\n    password: hunter2\n   bad: [\n',
+    );
+    const { code, output } = await run([path]);
+    assert.equal(code, 1);
+    assert.match(output, /Invalid YAML in config: .* at line \d+/);
+    assert.ok(!output.includes('hunter2'));
+});
+
+test('loadPlugin reports plugins that cannot be used', async () => {
+    const load = async (name, code, config = {}) =>
+        loadPlugin(bot, {
+            import: pathToFileURL(await save(name, code)).href,
+            config,
+        });
+    await load('ok.mjs', 'export default (bot, c) => { c.ran = 1; }');
+    await assert.rejects(load('none.mjs', 'export const a = 1;'), /not export/);
+    await assert.rejects(load('syntax.mjs', 'nope('), /Error importing/);
+    await assert.rejects(
+        load('throws.mjs', 'export default () => { throw new Error("no"); }'),
+        /Error initializing.*no/,
+    );
+});
+
+test('command line requires a config file', async () => {
+    const { code, output } = await run([]);
+    assert.equal(code, 1);
+    assert.match(output, /Usage/);
+});
+
+test('command line connects using the config file', async () => {
+    const server = await fakeRcon();
+    const path = await save(
+        'run.yaml',
+        `- import: "../plugins/bot-control.js"
+- import: "../plugins/rcon.js"
+  config: { host: 127.0.0.1, port: ${server.port}, password: test }
+- import: "../plugins/initialize-commands.js"
+  config: { initializeCommands: ["hello"] }
+`,
+    );
+    let child;
+    const done = run([path], { onChild: (c) => (child = c) });
+    await waitFor(() => server.commands.includes('hello'), 'hello', 5000);
+    await sleep(20);
+    child.kill();
+    const { output } = await done;
+    server.close();
+    assert.ok(!/password|: test/.test(output));
+});
