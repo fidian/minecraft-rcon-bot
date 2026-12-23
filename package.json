@@ -1,7 +1,7 @@
 {
     "name": "minecraft-rcon-bot",
-    "version": "1.0.0",
-    "description": "A Minecraft server-side bot framework for Node.js. Runs commands and responds to console output. Can be used with any Minecraft server (including vanilla) without modifications.",
+    "version": "1.1.0",
+    "description": "A Minecraft server bot that polls the server and sends commands over RCON. Works with any server, including vanilla, without mods.",
     "keywords": [
         "minecraft",
         "rcon",
@@ -11,37 +11,45 @@
         "vanilla",
         "server"
     ],
-    "bin": {
-        "minecraft-rcon-bot": "dist/bin/bot.js"
-    },
-    "type": "module",
-    "scripts": {
-        "build": "rm -rf dist && tsc",
-        "dev": "ts-node src/index.ts",
-        "reinstall": "rm -rf node_modules package-lock.json && npm install",
-        "start": "node dist/index.js"
-    },
-    "devDependencies": {
-        "@types/debug": "^4.1.12",
-        "@types/js-yaml": "^4.0.9",
-        "@types/node": "^25.3.3",
-        "typed-emitter": "^2.1.0",
-        "typescript": "^5.9.3"
-    },
-    "dependencies": {
-        "debug": "^4.4.3",
-        "js-yaml": "^4.1.1",
-        "mca-json": "^1.2.2",
-        "parse-duration-ms": "^0.1.0",
-        "zod": "^4.3.6"
-    },
+    "license": "SEE LICENSE IN LICENSE.md",
     "author": "Tyler Akins <fidian@rumkin.com>",
+    "homepage": "https://github.com/fidian/minecraft-rcon-bot#readme",
     "repository": {
         "type": "git",
-        "url": "https://github.com/fidian/minecraft-rcon-bot.git"
+        "url": "git+https://github.com/fidian/minecraft-rcon-bot.git"
     },
     "bugs": {
         "url": "https://github.com/fidian/minecraft-rcon-bot/issues"
     },
-    "homepage": "https://github.com/fidian/minecraft-rcon-bot#readme"
+    "type": "module",
+    "bin": {
+        "minecraft-rcon-bot": "dist/bin/bot.js"
+    },
+    "files": [
+        "dist",
+        "docs"
+    ],
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "build": "rm -rf dist && tsc",
+        "coverage": "npm run build && node --test --enable-source-maps --experimental-test-coverage --test-coverage-exclude='test/**' test/*.test.js",
+        "prepack": "npm run build",
+        "start": "node dist/bin/bot.js",
+        "test": "npm run build && node --test test/*.test.js"
+    },
+    "dependencies": {
+        "debug": "^4.4.3",
+        "js-yaml": "^5.6.1",
+        "mca-json": "^2.0.0",
+        "parse-duration-ms": "^0.1.0",
+        "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/debug": "^4.1.13",
+        "@types/node": "^26.6.12",
+        "typed-emitter": "^2.1.0",
+        "typescript": "^7.1.2"
+    }
 }

@@ -1,47 +1,28 @@
-# Minecraft Bot
+# minecraft-rcon-bot
 
-An open-source Minecraft server bot written in JavaScript. Uses rcon to connect to the server and execute commands. Plugins are written in JavaScript and can be easily added to the bot. Plugins communicate through an event system, allowing for easy integration and modularity.
+A bot for Minecraft servers. It connects over RCON, watches players by polling the server, and sends commands when something happens, such as a player joining, dying, or going AFK. It works with any server, including vanilla, and needs no mods.
 
-Currently available plugins:
+## Setup
 
-* afk-commands: When a player is considered AFK, run a set of commands.
-* bot-control: Ties the plugins together and configures the timeout for commands.
-* claimed-chunks: Flashes an action-bar message when a player enters or leaves a claimed chunk, read from the sign-scanning cron's markers files.
-* death-commands: When a player dies, run a set of commands.
-* initialize-commands: When the bot has connected to a server, run a set of commands.
-* player-afk: Tracks the player positions and considers them AFK if they haven't moved for a configurable amount of time.
-* player-death: Tracks player death location and emits an event when it changes.
-* player-greeting: When a player joins the server, greet them with a message in chat.
-* player-list: Lists the currently connected players and emits events when players join or leave the server.
-* player-position: Tracks player positions and emits events when they change.
-* rcon: Connects to the Minecraft server using rcon and executes commands.
-* stats: Logs statistics about the bot at a configurable interval.
+Requires Node.js 22 or newer.
 
-Full descriptions of each plugin are available in the [docs](./docs/).
+1. Turn on RCON in the server's `server.properties`: set `enable-rcon=true`, `rcon.port`, and a strong `rcon.password`.
+2. Install the bot: `npm install -g minecraft-rcon-bot`
+3. Write a `config.yaml`, described below.
 
+RCON gives full control of the server and is not encrypted, password included. Keep the port off the internet by running the bot on the same machine or a trusted network. The configuration file contains the password, so make it readable only by you: `chmod 600 config.yaml`
 
-## Getting Started
-
-First, install the library using `npm` (or your favorite Node.js package manager):
-
-```
-npm install -g minecraft-rcon-bot
-```
-
-Then, create a configuration file for the bot, as detailed below. We will assume it is called `config.yaml`.
-
-Lastly, run the bot.
+## Running
 
 ```
 minecraft-rcon-bot config.yaml
 ```
 
+When the connection drops, the bot tries again (`retryConnectionAttempts` times, waiting `reconnectDelayDuration` between attempts) and then exits. Set `DEBUG=*` to see everything it does. That output includes every command and response.
 
-## Configuration File
+## Configuration
 
-This file will specify the plugins to use and their configurations. For example, here is one that leverages ALL of the built-in plugins. Plugin order does not matter. When there is a default value, it's commented out to show what the default is, but you can change it as needed.
-
-Durations are parsed using 'parse-duration-ms', so you can use human-friendly duration strings like '1h', '2.5m', '1 hour 15 seconds', etc.
+The file is YAML or JSON and lists the plugins to load, in any order, with their settings. This example uses most of the built-in plugins. Commented settings show the defaults. Durations are strings such as `1h`, `2.5m`, or `1 hour 15 seconds`.
 
 ```yaml
 - import: "../plugins/bot-control.js"
@@ -129,7 +110,9 @@ Durations are parsed using 'parse-duration-ms', so you can use human-friendly du
       # updateIntervalDuration: 15m
 ```
 
-Several plugins use lists of commands. Those accept strings, which are sent as commands, or numbers, which are treated as delays in milliseconds. For example, the following will issue the first command, wait 5 seconds, and then issue the second command:
+### Command Lists
+
+Strings are sent as commands and numbers are delays in milliseconds. Placeholders such as `{PLAYER}` are replaced; each plugin's documentation lists the ones it supports.
 
 ```yaml
 - "tellraw {PLAYER} {text:\"You are now AFK!\"}"
@@ -137,4 +120,46 @@ Several plugins use lists of commands. Those accept strings, which are sent as c
 - "tellraw {PLAYER} {text:\"You are still AFK!\"}"
 ```
 
-The above commands also use a replacement variable. In this case, `{PLAYER}` should be replaced with the player's name when the command is issued. The list of each plugin's supported replacement variables is documented in the [plugin's documentation](docs/).
+## Plugins
+
+* [afk-commands](docs/afk-commands.md): When a player is considered AFK, run a set of commands.
+* [bot-control](docs/bot-control.md): Ties the plugins together and configures the timeout for commands.
+* [claimed-chunks](docs/claimed-chunks.md): Flashes an action-bar message when a player enters or leaves a claimed chunk, read from the sign-scanning cron's markers files.
+* [death-commands](docs/death-commands.md): When a player dies, run a set of commands.
+* [initialize-commands](docs/initialize-commands.md): When the bot has connected to a server, run a set of commands.
+* [player-afk](docs/player-afk.md): Tracks the player positions and considers them AFK if they haven't moved for a configurable amount of time.
+* [player-death](docs/player-death.md): Tracks player death location and emits an event when it changes.
+* [player-greeting](docs/player-greeting.md): When a player joins the server, greet them with a message in chat.
+* [player-list](docs/player-list.md): Lists the currently connected players and emits events when players join or leave the server.
+* [player-position](docs/player-position.md): Tracks player positions and emits events when they change.
+* [rcon](docs/rcon.md): Connects to the Minecraft server using rcon and executes commands.
+* [stats](docs/stats.md): Logs statistics about the bot at a configurable interval.
+
+Player names are placed into commands, so the bot ignores players whose listed name is not 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`. This stops a player on an offline-mode server from being called `@a`, for example. Team prefixes and nicknames with other characters also cause a player to be ignored, and the bot logs a warning.
+
+### Writing a Plugin
+
+A plugin is a JavaScript module whose default export receives the bot and the plugin's settings.
+
+```js
+export default function (bot, config) {
+    bot.on('player-list:join', ({ player }) => {
+        bot.command(`tellraw ${player} {text:"Hello"}`).catch(console.error);
+    });
+}
+```
+
+Set `import` to the absolute path of the file. Relative paths start from the bot's own `dist/lib` directory, which is why the built-in plugins use `../plugins/`. Plugins run with the same access as the bot, so only load ones you trust.
+
+## Development
+
+```
+npm install
+npm test            # Build and run the tests against a fake RCON server
+npm run coverage    # The same, with a coverage report
+npm start -- config.yaml
+```
+
+## License
+
+See [LICENSE.md](LICENSE.md).

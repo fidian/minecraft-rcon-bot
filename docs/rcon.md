@@ -9,7 +9,7 @@ Defines how to connect to the Minecraft server and coordinates commands sent to 
 ## Listens To
 
 * `rcon:connect` - Starts to authenticate with the server when a connection is established.
-* `rcon:disconnect` - Ressets the client state when the connection is lost for any reason. Initiates a reconnect after a delay.
+* `rcon:disconnect` - Resets the client state when the connection is lost for any reason. Initiates a reconnect after a delay.
 * `rcon:error` - Unexpected protocol errors will trigger console errors.
 * `rcon:request` - This is how other plugins send commands to the server. The argument is an object with the following properties.
     * `body` - string, the command to send to the server.
@@ -28,11 +28,11 @@ Defines how to connect to the Minecraft server and coordinates commands sent to 
     * `requestId` - number, the request ID of the packet received from the server.
     * `body` - string, the body of the packet received from the server.
 * `rcon:start` - No arguments. Start the connection or reconnection process.
-* `status:update` - Updates the status of the connection to the server. Sends an object with the following properties.
-    * `rcon:authenticated` - boolean, true if the client has successfully authenticated with
+* `stats:update` - Updates the status of the connection to the server. Sends an object with the following properties.
+    * `rcon:authenticated` - boolean, true if the client has successfully authenticated with the server.
     * `rcon:connected` - boolean, true if the client is connected to the server.
     * `rcon:packetsSent` - number, count of packets sent to the server since the client started.
-    * `rcon:packetsReceived` - number, count of packets received from the server since
+    * `rcon:packetsReceived` - number, count of packets received from the server since the client started.
 
 ## Configuration
 
@@ -42,7 +42,10 @@ Defines how to connect to the Minecraft server and coordinates commands sent to 
       host: localhost
       # port: 25575
       password: TopSecretPassword
+      # How long to wait before connecting again
       # reconnectDelayDuration: 15s
+      # Connection attempts after a failure before the bot shuts down. A
+      # successful login resets the count.
       # retryConnectionAttempts: 5
       # timeoutDuration: 5s
 ```

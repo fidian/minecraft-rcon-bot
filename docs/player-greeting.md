@@ -4,7 +4,7 @@ Sends commands when a player joins the server.
 
 ## Requires
 
-* `player-list'
+* `player-list`.
 
 ## Listens To
 

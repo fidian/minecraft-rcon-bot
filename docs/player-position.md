@@ -1,6 +1,6 @@
 # ../plugins/player-position.js
 
-Scans the list of connected players and emits events when players join or leave the server.
+Tracks the position of connected players and emits an event when it changes.
 
 ## Requires
 
