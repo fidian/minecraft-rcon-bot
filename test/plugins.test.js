@@ -77,6 +77,21 @@ test('command plugins survive failing commands', async () => {
     await sleep(5);
 });
 
+test('commands that can never be sent are reported at the start', async () => {
+    const start = async (command) => {
+        logs.length = 0;
+        const commands = ['ok', 5, command];
+        const bot = await makeBot({ 'player-greeting': { commands } });
+        assert.ok(bot, 'keeps running');
+        return logs.map(String);
+    };
+    // Placeholders could turn out to be empty, so they do not count.
+    assert.deepEqual(await start('{PLAYER}' + 'a'.repeat(1446)), []);
+    const errors = await start('say {PLAYER}' + 'a'.repeat(1443));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /Error in config: .*1447 bytes.*say aaa/);
+});
+
 test('stats are collected and logged until shutdown', async () => {
     const bot = await makeBot({ stats: { updateIntervalDuration: '10ms' } });
     logs.length = 0;

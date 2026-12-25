@@ -1,4 +1,9 @@
-import { BotControl, parseDuration, z } from '../lib/bot-control.js';
+import {
+    BotControl,
+    commandLengthProblem,
+    parseDuration,
+    z,
+} from '../lib/bot-control.js';
 import { Socket } from 'node:net';
 
 enum PacketType {
@@ -261,6 +266,16 @@ export default function register(
             );
             return;
         }
+
+        // For plugins that do not use botControl.command(). Sending it would
+        // end the connection.
+        const problem = commandLengthProblem(payload.body);
+
+        if (problem) {
+            botControl.emit('rcon:error', new Error(problem));
+            return;
+        }
+
         sendPacket(payload.requestId, PacketType.COMMAND, payload.body);
     });
     botControl.on('ready', () => {

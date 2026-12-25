@@ -25,6 +25,13 @@ export async function fakeRcon({ password = 'test', reply = () => '' } = {}) {
         socket.on('error', () => {});
         socket.on('close', () => state.sockets.delete(socket));
         socket.on('data', (data) => {
+            // Minecraft reads up to 1460 bytes and hangs up if that is not
+            // exactly one packet.
+            if (data.length > 1460 || data.readInt32LE(0) !== data.length - 4) {
+                socket.destroy();
+                return;
+            }
+
             const id = data.readInt32LE(4);
             const type = data.readInt32LE(8);
             const body = data.toString('utf8', 12, data.length - 2);

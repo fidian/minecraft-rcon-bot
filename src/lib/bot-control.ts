@@ -43,13 +43,49 @@ function parseSnbtDataResponse(snbt: string) {
     }
 }
 
+// The server reads a request into a buffer of 1460 bytes and closes the
+// connection when it does not fit. The length, request ID, and type take 4
+// bytes each, and there are 2 null terminators.
+export const MAX_COMMAND_BYTES = 1460 - 4 - 4 - 4 - 2;
+
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/**
+ * Describes why a command is too long to send, or returns null if it is not.
+ */
+export function commandLengthProblem(command: string): string | null {
+    const bytes = Buffer.byteLength(command, 'utf8');
+
+    if (bytes <= MAX_COMMAND_BYTES) {
+        return null;
+    }
+
+    return `Command is too long: ${bytes} bytes, but Minecraft accepts at most ${MAX_COMMAND_BYTES}. It starts with: ${command.slice(0, 40)}`;
+}
+
 export { parseDuration, parseSnbtDataResponse, z };
 
 export type CommandSequence = z.output<typeof CommandSequenceSchema>;
 
-export const CommandSequenceSchema = z.array(
-    z.union([z.string(), z.number(), z.function()]),
-);
+export const CommandSequenceSchema = z
+    .array(z.union([z.string(), z.number(), z.function()]))
+    .transform((items) => {
+        // Tell about hopeless commands at the start instead of when they are
+        // used. Placeholders are left out as their values are not known yet.
+        for (const item of items) {
+            if (typeof item === 'string') {
+                const problem = commandLengthProblem(
+                    item.replace(PLACEHOLDER, ''),
+                );
+
+                if (problem) {
+                    console.error(`Error in config: ${problem}`);
+                }
+            }
+        }
+
+        return items;
+    });
 
 interface CommandSequenceOptions {
     debug: debug.Debugger;
@@ -128,7 +164,8 @@ export class BotControl {
      * @param command The command to execute on the server.
      * @param options Command options.
      * @returns A promise that resolves with the server's response or rejects
-     * if the timeout expires.
+     * if the timeout expires. Commands that are too long for the server are
+     * rejected without sending them.
      */
     command(
         command: string,
@@ -136,6 +173,15 @@ export class BotControl {
     ): Promise<string> {
         const singlePacket = options?.singlePacket ?? false;
         const timeoutMs = options?.timeoutMs ?? this.commandTimeoutMs;
+        const problem = commandLengthProblem(command);
+
+        if (problem) {
+            // Log it here because the plugins ignore failed commands.
+            console.error(`${problem}. Not sent.`);
+            const err: NodeJS.ErrnoException = new Error(problem);
+            err.code = 'BOT_CONTROL_COMMAND_TOO_LONG';
+            return Promise.reject(err);
+        }
 
         return new Promise<string>((resolve, reject) => {
             const commandInfo: CommandInfo = {
@@ -226,7 +272,7 @@ export class BotControl {
         command: string,
         parameters: Record<string, string | number>,
     ): string {
-        return command.replace(/\{(\w+)\}/g, (match, key) => {
+        return command.replace(PLACEHOLDER, (match, key) => {
             key = key.trim();
 
             return Object.hasOwn(parameters, key)

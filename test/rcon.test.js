@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { fakeRcon, packet } from './helpers/fake-rcon.js';
+import { MAX_COMMAND_BYTES } from '../dist/lib/bot-control.js';
 import { logs, makeBot, record, sleep, waitFor } from './helpers/util.js';
 
 const cleanup = [];
@@ -203,4 +204,53 @@ test('rejects sent commands immediately on disconnect', async () => {
     for (const result of await Promise.allSettled(pending)) {
         assert.equal(result.reason?.code, 'BOT_CONTROL_COMMAND_CANCELLED');
     }
+});
+
+test('sends the longest command and refuses anything longer', async () => {
+    const { bot, seen, server } = await connect({ reply: () => 'ok' });
+    assert.equal(MAX_COMMAND_BYTES, 1446);
+    const longest = [
+        'a'.repeat(1446),
+        'é'.repeat(723), // 2 bytes each
+        '😀'.repeat(361) + 'ab', // 4 bytes each
+    ];
+    for (const command of longest) {
+        assert.equal(await bot.command(command), 'ok');
+        assert.equal(server.commands.at(-2), command); // The last is "seed"
+    }
+    const sent = server.commands.length;
+    logs.length = 0;
+    for (const command of longest) {
+        await assert.rejects(bot.command(command + 'x'), {
+            code: 'BOT_CONTROL_COMMAND_TOO_LONG',
+            message: /too long: 1447 bytes, .* at most 1446/,
+        });
+    }
+    assert.equal(logs.length, 3);
+    assert.equal(server.commands.length, sent);
+    assert.equal(await bot.command('next'), 'ok');
+    assert.equal(seen.disconnected.length, 0);
+});
+
+test('a refused command ends its list and nothing else', async () => {
+    const { bot, seen, server } = await connect({ reply: () => 'ok' });
+    const items = ['first', 'say {TEXT}', 'last'];
+    const run = (length) =>
+        bot.commandSequence(items, {
+            parameters: { TEXT: 'x'.repeat(length) },
+        });
+    const sent = () => server.commands.filter((c) => c !== 'seed');
+    await assert.rejects(run(1443), { code: 'BOT_CONTROL_COMMAND_TOO_LONG' });
+    assert.deepEqual(sent(), ['first']);
+    await run(1442);
+    assert.equal(sent().length, 4);
+    assert.equal(seen.disconnected.length, 0);
+});
+
+test('rcon:request does not send a command that is too long', async () => {
+    const { bot, seen, server } = await connect({ reply: () => 'ok' });
+    bot.emit('rcon:request', { requestId: 5, body: 'a'.repeat(1447) });
+    assert.match(seen['rcon:error'][0].message, /too long/);
+    assert.equal(await bot.command('next'), 'ok');
+    assert.equal(server.commands[0], 'next');
 });

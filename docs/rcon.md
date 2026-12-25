@@ -11,7 +11,7 @@ Defines how to connect to the Minecraft server and coordinates commands sent to 
 * `rcon:connect` - Starts to authenticate with the server when a connection is established.
 * `rcon:disconnect` - Resets the client state when the connection is lost for any reason. Initiates a reconnect after a delay.
 * `rcon:error` - Unexpected protocol errors will trigger console errors.
-* `rcon:request` - This is how other plugins send commands to the server. The argument is an object with the following properties.
+* `rcon:request` - This is how other plugins send commands to the server. Commands longer than 1,446 bytes cause an `rcon:error` instead of being sent. The argument is an object with the following properties.
     * `body` - string, the command to send to the server.
     * `requestId` - number, a unique identifier for the command. Use `botControl.command()` or `botControl.commandSequence()` to ensure this is unique and to get a Promise interface for the command.
 * `ready` - Starts the connection process to the server when the client is ready.

@@ -124,6 +124,8 @@ Strings are sent as commands and numbers are delays in milliseconds. Placeholder
 - "tellraw {PLAYER} {text:\"You are still AFK!\"}"
 ```
 
+Minecraft accepts at most 1,446 bytes per command and closes the connection when it gets more. Most characters take 1 byte, but `é` takes 2 and an emoji takes 4. The bot does not send longer commands. It prints an error and skips the rest of that list, as it does when any command in a list fails. Commands in the configuration that are too long even without their placeholders are also reported at the start.
+
 ## Plugins
 
 * [afk-commands](docs/afk-commands.md): When a player is considered AFK, run a set of commands.
