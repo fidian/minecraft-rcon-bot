@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { fakeRcon } from './helpers/fake-rcon.js';
-import { answer, sleep, waitFor } from './helpers/util.js';
+import { answer, logs, sleep, waitFor } from './helpers/util.js';
 import { BotControl, parseDuration } from '../dist/lib/bot-control.js';
-import { loadConfig } from '../dist/lib/load-config.js';
+import { isReadableByOthers, loadConfig } from '../dist/lib/load-config.js';
 import { loadPlugin } from '../dist/lib/load-plugin.js';
 
 let dir;
@@ -17,7 +17,7 @@ after(() => rm(dir, { recursive: true }));
 
 async function save(name, content) {
     const path = join(dir, name);
-    await writeFile(path, content);
+    await writeFile(path, content, { mode: 0o600 });
     return path;
 }
 
@@ -91,6 +91,55 @@ test('loadConfig accepts YAML and JSON', async () => {
     );
     await assert.rejects(loadConfig(bot, join(dir, 'missing')), /ENOENT/);
 });
+
+for (const [mode, uid, expected, name] of [
+    [0o600, 1000, false, 'only the owner'],
+    [0o604, 1000, true, 'everyone'],
+    [0o640, 1000, true, 'a group, own file'],
+    [0o622, 1000, false, 'others can write but not read'],
+    [0o711, 1000, false, 'others can execute but not read'],
+    [0o640, 0, false, "a group, root's file"],
+    [0o644, 0, true, "everyone, root's file"],
+]) {
+    test(`isReadableByOthers: ${name}`, () => {
+        // File type bits, as in a real mode, must not matter.
+        const stats = { mode: 0o100000 | mode, uid };
+        assert.equal(isReadableByOthers(stats, 1000), expected);
+        assert.equal(isReadableByOthers(stats, undefined), false, 'Windows');
+    });
+}
+
+test('isReadableByOthers: root running the bot', () => {
+    assert.equal(isReadableByOthers({ mode: 0o600, uid: 0 }, 0), false);
+    assert.equal(isReadableByOthers({ mode: 0o640, uid: 0 }, 0), true);
+});
+
+test(
+    'loadConfig warns when others can read the file, also through a link',
+    { skip: process.platform === 'win32' },
+    async () => {
+        const path = await save(
+            'open.yaml',
+            '- import: a\n  config: { password: hunter2 }\n',
+        );
+        const link = join(dir, 'link.yaml');
+        await symlink(path, link);
+        const warnings = async (file) => {
+            logs.length = 0;
+            assert.equal((await loadConfig(bot, file)).length, 1);
+            return logs.map(String);
+        };
+        assert.deepEqual(await warnings(path), []);
+        assert.deepEqual(await warnings(link), [], 'the link itself is 0777');
+        await chmod(path, 0o644);
+        for (const file of [path, link]) {
+            const seen = await warnings(file);
+            assert.equal(seen.length, 1);
+            assert.ok(seen[0].includes(`other users can read ${file}`));
+            assert.ok(!seen[0].includes('hunter2'));
+        }
+    },
+);
 
 for (const [name, lines] of [
     ['bad indentation', '    password: hunter2\n   bad: [\n'],

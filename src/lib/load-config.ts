@@ -1,5 +1,5 @@
 import { BotControl } from './bot-control.js';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { CORE_SCHEMA, load, mergeTag, YAMLException } from 'js-yaml';
 import z from 'zod';
 
@@ -24,7 +24,7 @@ export async function loadConfig(
 ): Promise<PluginDefinition[]> {
     const debug = botControl.debugLogger('lib:load-config');
     debug('Loading config from: %s', path);
-    const content = await readFile(path, 'utf-8');
+    const content = await readConfig(path);
     debug('Loaded %d bytes of config', content.length);
     const config = parseYaml(content);
     debug('Parsed config');
@@ -35,6 +35,44 @@ export async function loadConfig(
         console.error('Invalid config:', err);
         throw new Error('Invalid config');
     }
+}
+
+async function readConfig(path: string): Promise<string> {
+    // Checking the open file follows symbolic links and guarantees that this is
+    // the same file that is read.
+    const file = await open(path);
+
+    try {
+        if (isReadableByOthers(await file.stat(), process.getuid?.())) {
+            console.warn(
+                `Warning: other users can read ${path}, which can contain the RCON password. Make it readable only by the user that runs the bot.`,
+            );
+        }
+
+        return await file.readFile('utf-8');
+    } finally {
+        await file.close();
+    }
+}
+
+/**
+ * Tells whether users other than the one running the bot can read a file.
+ *
+ * @param stats The file's mode and owner.
+ * @param uid The user running the bot, undefined on Windows, where the mode
+ * says nothing about who can read the file.
+ */
+export function isReadableByOthers(
+    { mode, uid: owner }: { mode: number; uid: number },
+    uid: number | undefined,
+): boolean {
+    if (uid === undefined) {
+        return false;
+    }
+
+    // When somebody else owns the file, such as root, the group is probably how
+    // the bot gets access. That is a normal, safe setup.
+    return (mode & 0o004) !== 0 || ((mode & 0o040) !== 0 && owner === uid);
 }
 
 function parseYaml(content: string): unknown {

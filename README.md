@@ -12,6 +12,10 @@ Requires Node.js 22 or newer.
 
 RCON gives full control of the server and is not encrypted, password included. Keep the port off the internet by running the bot on the same machine or a trusted network. The configuration file contains the password, so make it readable only by you: `chmod 600 config.yaml`
 
+The bot warns at the start when other users can read the file, but keeps running. It does not check this on Windows. If root owns the file and the bot reads it through its group (`chmod 640`), there is no warning.
+
+Files mounted into a container, such as Kubernetes secrets and config maps, are often readable by everyone inside it. The warning is harmless when nothing else runs in the container. To avoid it, mount the file with a stricter mode, such as `defaultMode: 0400` for a Kubernetes secret, and make sure the bot's user can still read it.
+
 ## Running
 
 ```
