@@ -27,6 +27,7 @@ Defines how to connect to the Minecraft server and coordinates commands sent to 
 * `rcon:response` - A response packet was received from the server. This might be the first packet of a multi-packet response, so do not automatically assume the command is complete. The argument is an object with the following properties.
     * `requestId` - number, the request ID of the packet received from the server.
     * `body` - string, the body of the packet received from the server.
+* `shutdown` - No arguments. The last retry failed. The bot stops with exit code 1.
 * `rcon:start` - No arguments. Start the connection or reconnection process.
 * `stats:update` - Updates the status of the connection to the server. Sends an object with the following properties.
     * `rcon:authenticated` - boolean, true if the client has successfully authenticated with the server.

@@ -226,3 +226,75 @@ test('command line connects using the config file', async () => {
     server.close();
     assert.ok(!/password|: test/.test(output));
 });
+
+async function runWithServer(server, { delay = '20ms', onChild } = {}) {
+    const path = await save(
+        'exit.yaml',
+        `- import: "../plugins/bot-control.js"
+- import: "../plugins/stats.js"
+- import: "../plugins/player-list.js"
+- import: "../plugins/rcon.js"
+  config: { host: 127.0.0.1, port: ${server.port}, password: test, reconnectDelayDuration: ${delay}, retryConnectionAttempts: 2 }
+`,
+    );
+    return run([path], { onChild });
+}
+
+test('exits with code 1 when the server is gone', async () => {
+    const server = await fakeRcon();
+    server.close();
+    const { code, output } = await runWithServer(server);
+    assert.equal(code, 1);
+    assert.match(output, /attempt 2 of 2[^]*retries exhausted/);
+});
+
+test('exits with code 1 when the password is wrong', async () => {
+    const server = await fakeRcon({ password: 'other' });
+    const { code, output } = await runWithServer(server);
+    server.close();
+    assert.equal(code, 1);
+    assert.equal(server.connections, 3);
+    assert.match(output, /invalid password/);
+});
+
+test('exits with code 1 when a working connection is lost for good', async () => {
+    const server = await fakeRcon();
+    const done = runWithServer(server);
+    await waitFor(() => server.commands.length, 'a command', 5000);
+    server.close();
+    const { code, output } = await done;
+    assert.equal(code, 1);
+    assert.match(output, /Authentication successful[^]*retries exhausted/);
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+    test(
+        `exits with code 0 on ${signal}`,
+        { skip: process.platform === 'win32' },
+        async () => {
+            for (const online of [true, false]) {
+                const server = await fakeRcon();
+                if (!online) {
+                    server.close();
+                }
+                let child;
+                let output = '';
+                const done = runWithServer(server, {
+                    delay: '1h',
+                    onChild: (c) => {
+                        child = c;
+                        c.stdout.on('data', (data) => (output += data));
+                    },
+                });
+                const ready = online ? /successful/ : /will reconnect/;
+                await waitFor(() => ready.test(output), 'start', 5000);
+                child.kill(signal);
+                const result = await done;
+                server.close();
+                assert.equal(result.code, 0);
+                assert.match(result.output, new RegExp(`Received ${signal}`));
+                assert.equal(child.signalCode, null);
+            }
+        },
+    );
+}

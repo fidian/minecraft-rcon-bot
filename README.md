@@ -22,7 +22,9 @@ Files mounted into a container, such as Kubernetes secrets and config maps, are 
 minecraft-rcon-bot config.yaml
 ```
 
-When the connection drops, the bot tries again (`retryConnectionAttempts` times, waiting `reconnectDelayDuration` between attempts) and then exits. Set `DEBUG=*` to see everything it does. That output includes every command and response.
+When the connection drops, the bot tries again (`retryConnectionAttempts` times, waiting `reconnectDelayDuration` between attempts) and then exits with code 1. A wrong password counts as a failed attempt. Set `DEBUG=*` to see everything it does. That output includes every command and response.
+
+The exit code is 1 when the bot gives up or can't start, for example because of a mistake in the configuration. It is 0 when you stop it with Ctrl-C or SIGTERM. Service managers that restart on failure, such as systemd with `Restart=on-failure` or Docker with `--restart on-failure`, therefore start the bot again after it gives up, and keep doing so while the Minecraft server is off. With systemd, `RestartSec=60` adds a pause. With Docker, `--restart on-failure:10` limits the number of restarts.
 
 ## Configuration
 
