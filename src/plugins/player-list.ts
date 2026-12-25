@@ -158,7 +158,7 @@ export default function register(
             }
 
             // Names without IDs can not be trusted until that is certain.
-            if (checkAgain && !identicalList) {
+            if (checkAgain) {
                 return null;
             }
         }

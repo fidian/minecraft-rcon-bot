@@ -607,6 +607,29 @@ for (const [title, replies, joined, start] of [
     });
 }
 
+test('player-list does not trust nicknames when only one command has IDs', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    let plain = 'An error occurred';
+
+    // A plugin replaced "list" and shows nicknames. One contains an ID.
+    const commands = answer(bot, (command) => {
+        if (command === 'minecraft:list uuids') {
+            return online(`Steve (${ID})`);
+        }
+
+        return command === 'minecraft:list'
+            ? plain
+            : online(`Admin, x (${ID})`);
+    });
+    const join = record(bot, 'player-list:join');
+    bot.emit('connected');
+    await waitFor(() => commands.length > 12);
+    assert.deepEqual(names(join), []);
+    plain = online('Steve');
+    await waitFor(() => join.length === 1);
+    assert.deepEqual(names(join), ['Steve']);
+});
+
 for (const [title, later] of [
     ['before the others', `x (${ID}), Steve`],
     ['after the others', `Steve, x (${ID})`],
