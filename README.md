@@ -163,6 +163,8 @@ export default function (bot, config) {
 
 Set `import` to the absolute path of the file. Relative paths start from the bot's own `dist/lib` directory, which is why the built-in plugins use `../plugins/`. Plugins run with the same access as the bot, so only load ones you trust.
 
+`bot.command()` returns a promise, which fails when the command does. Always handle that with `.catch()`, or the bot crashes. While there is no connection, commands fail at once with the code `BOT_CONTROL_NOT_CONNECTED`. Wait for the `connected` event before trying again.
+
 When the bot gives up, it emits `shutdown`. Clear your timers and close your files then. Whatever is still running after 2 seconds is cut off.
 
 ## Upgrading to 2.0
@@ -171,6 +173,7 @@ When the bot gives up, it emits `shutdown`. Clear your timers and close your fil
 * The exit code is 0 after Ctrl-C or SIGTERM. Before, the signal ended the process, which shells report as 130 or 143.
 * Players are listed by account name instead of by the name shown in the game. Players with a nickname or a team prefix, who may have been ignored before, now get commands.
 * Players whose account name has unusual characters are ignored, such as `foo-bar` on an offline-mode server. See [player-list](docs/player-list.md) for the rules.
+* For plugins: commands fail at once while there is no connection. Before, they waited for the timeout and could hold up other commands after a reconnect.
 
 ## Development
 

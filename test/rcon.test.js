@@ -254,3 +254,90 @@ test('rcon:request does not send a command that is too long', async () => {
     assert.equal(await bot.command('next'), 'ok');
     assert.equal(server.commands[0], 'next');
 });
+
+const NOT_CONNECTED = { code: 'BOT_CONTROL_NOT_CONNECTED' };
+
+test('rejects commands at once until the login succeeds', async () => {
+    const { bot, seen, server } = await start({ reply: () => 'ok' });
+    let login;
+    server.onLogin = (socket, id) =>
+        (login = () => socket.write(packet(id, 2)));
+    await assert.rejects(bot.command('before ready'), NOT_CONNECTED);
+    bot.emit('ready');
+    await assert.rejects(bot.command('connecting'), NOT_CONNECTED);
+    await waitFor(() => login, 'login');
+    await assert.rejects(bot.command('logging in'), NOT_CONNECTED);
+    // A plugin that listens to the login itself can send commands already.
+    let first;
+    bot.on('rcon:authenticate', () => (first = bot.command('first')));
+    login();
+    await waitFor(() => first, 'login');
+    assert.equal(await first, 'ok');
+    assert.equal(server.commands[0], 'first');
+    assert.deepEqual(seen['rcon:error'], []);
+});
+
+test('commands during an outage do not hold up those after it', async () => {
+    const { bot, seen, server } = await connect(
+        { reply: (c) => (c.startsWith('lost') ? undefined : 'ok') },
+        { retryConnectionAttempts: 3 },
+    );
+    // Handle rejections at once, like a plugin has to.
+    const code = (promise) => promise.catch((err) => err.code);
+    const during = [];
+    for (const event of ['rcon:disconnect', 'disconnected']) {
+        bot.on(event, () => during.push(code(bot.command(event))));
+    }
+    let retry;
+    const lost = [bot.command('lost 1'), bot.command('lost 2')];
+    lost[0].catch(() => (retry = code(bot.command('retry'))));
+    const settled = Promise.allSettled(lost);
+    await waitFor(() => server.commands.length === 1, 'sent');
+    server.commands.length = 0;
+    server.drop();
+    for (const { reason } of await settled) {
+        assert.equal(reason?.code, 'BOT_CONTROL_COMMAND_CANCELLED');
+    }
+    assert.equal(await retry, NOT_CONNECTED.code);
+    assert.deepEqual(await Promise.all(during), [
+        NOT_CONNECTED.code,
+        NOT_CONNECTED.code,
+    ]);
+    await waitFor(() => seen.connected.length === 2, 'reconnect');
+    // The default timeout is 10 seconds, so a blocked queue would show here.
+    const started = Date.now();
+    assert.equal(await bot.command('after'), 'ok');
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(server.commands[0], 'after');
+});
+
+test('a command list during an outage fails quietly', async () => {
+    const { bot } = await start({});
+    const unhandled = [];
+    const listener = (err) => unhandled.push(err);
+    process.on('unhandledRejection', listener);
+    cleanup.push(() => process.off('unhandledRejection', listener));
+    const module = await import('../dist/plugins/player-greeting.js');
+    module.default(bot, { commands: ['a', 'b', 'x'.repeat(2000)] });
+    logs.length = 0;
+    for (let i = 0; i < 20; i++) {
+        bot.emit('player-list:join', { player: 'p' });
+    }
+    await assert.rejects(bot.commandSequence(['a', 'b']), NOT_CONNECTED);
+    await sleep(20);
+    assert.deepEqual(unhandled, []);
+    // Connections of earlier tests can still log that they closed.
+    const about = logs.map(String).filter((line) => /command/i.test(line));
+    assert.deepEqual(about, []);
+});
+
+test('follows the login no matter in which order plugins load', async () => {
+    const bot = await makeBot({}); // Without the bot-control plugin
+    const requests = record(bot, 'rcon:request');
+    bot.emit('rcon:authenticate');
+    bot.command('sent', { timeoutMs: 10 }).catch(() => {});
+    assert.equal(requests.length, 1);
+    bot.emit('rcon:disconnect');
+    await assert.rejects(bot.command('refused'), NOT_CONNECTED);
+    assert.equal(requests.length, 1);
+});

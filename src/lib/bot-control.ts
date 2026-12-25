@@ -112,6 +112,7 @@ interface CommandOptions {
 export class BotControl {
     commandTimeoutMs = 10000;
     private activeListeners = 0;
+    private connected = false; // Logged in and able to send commands
     private debug = this.debugLogger('bot-control');
     private events = new EventEmitter() as TypedEmitter.default<BotEvents>;
     private inFlightCommand: CommandInfo | null = null; // Sent but not received any response
@@ -122,6 +123,14 @@ export class BotControl {
     constructor() {
         this.on('ready', () => {
             this.initialize();
+        });
+        // These come before the listeners of any plugin, so plugins always see
+        // the right state.
+        this.on('rcon:authenticate', () => {
+            this.connected = true;
+        });
+        this.on('rcon:disconnect', () => {
+            this.connected = false;
         });
     }
 
@@ -165,7 +174,8 @@ export class BotControl {
      * @param options Command options.
      * @returns A promise that resolves with the server's response or rejects
      * if the timeout expires. Commands that are too long for the server are
-     * rejected without sending them.
+     * rejected without sending them. While there is no connection, all commands
+     * are rejected at once.
      */
     command(
         command: string,
@@ -173,6 +183,17 @@ export class BotControl {
     ): Promise<string> {
         const singlePacket = options?.singlePacket ?? false;
         const timeoutMs = options?.timeoutMs ?? this.commandTimeoutMs;
+
+        if (!this.connected) {
+            // Not an error in the log, as this can happen many times in a row.
+            this.debug('Not connected, rejecting command: %s', command);
+            const err: NodeJS.ErrnoException = new Error(
+                'Command rejected: not connected',
+            );
+            err.code = 'BOT_CONTROL_NOT_CONNECTED';
+            return Promise.reject(err);
+        }
+
         const problem = commandLengthProblem(command);
 
         if (problem) {

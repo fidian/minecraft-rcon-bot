@@ -9,7 +9,7 @@ Configures the bot's behavior and general settings.
 ## Listens To
 
 * `rcon:authenticate` - Emits `connected` to signal that the bot can start sending commands.
-* `rcon:disconnect` - Emits `disconnected` to signal that the bot has lost a connection. Clears the command queue.
+* `rcon:disconnect` - Emits `disconnected` to signal that the bot has lost a connection. Clears the command queue. New commands fail at once until the next `rcon:authenticate`.
 
 ## Emits
 
