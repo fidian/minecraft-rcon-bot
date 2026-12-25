@@ -88,8 +88,6 @@ export default function register(
 
         // The list without IDs, if it is the same as the one with IDs.
         let identicalList: string | undefined;
-        // It is not certain yet that the server has no IDs.
-        let checkAgain = false;
 
         if (
             listCommand !== LIST_WITHOUT_IDS ||
@@ -122,16 +120,18 @@ export default function register(
                 // Servers can ignore "uuids", and a nickname can contain an ID.
                 // Then the list is the same without "uuids". Ask again to be
                 // sure that nothing changed meanwhile.
-                const plain = await send(command.replace(' uuids', ''));
+                const plainCommand = command.replace(' uuids', '');
+                const plain = await send(plainCommand);
 
-                if (playerCount(plain) === null) {
-                    checkAgain = true;
-                    continue;
+                if ((await send(command)) !== response) {
+                    return null;
                 }
 
+                // A plugin can show another count or text without "uuids". Once
+                // could also be an error, or a player who just joined or left.
                 if (
-                    playerCount(plain) !== playerCount(response) ||
-                    (await send(command)) !== response
+                    playerCount(plain) !== playerCount(response) &&
+                    playerCount(await send(plainCommand)) !== playerCount(plain)
                 ) {
                     return null;
                 }
@@ -154,11 +154,6 @@ export default function register(
             }
 
             if (listCommand && listCommand !== LIST_WITHOUT_IDS) {
-                return null;
-            }
-
-            // Names without IDs can not be trusted until that is certain.
-            if (checkAgain) {
                 return null;
             }
         }

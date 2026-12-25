@@ -579,7 +579,7 @@ for (const [title, replies, joined, start] of [
         [
             'list uuids',
             'list',
-            'minecraft:list uuids',
+            'list uuids',
             // Not "list": the names can not be trusted yet.
             'list uuids',
             'minecraft:list uuids',
@@ -607,28 +607,43 @@ for (const [title, replies, joined, start] of [
     });
 }
 
-test('player-list does not trust nicknames when only one command has IDs', async () => {
-    const bot = await makeBot({ 'player-list': FAST });
-    let plain = 'An error occurred';
-
+for (const [title, command, plain, others] of [
     // A plugin replaced "list" and shows nicknames. One contains an ID.
-    const commands = answer(bot, (command) => {
-        if (command === 'minecraft:list uuids') {
-            return online(`Steve (${ID})`);
-        }
+    [
+        'the plain list of the other command always fails',
+        'minecraft:list uuids',
+        'An error occurred',
+        online(`Admin, x (${ID})`),
+    ],
+    [
+        'the plain list has another format',
+        'list uuids',
+        'Online: Admin',
+        'Unknown command',
+    ],
+    [
+        'the plain list has another count',
+        'list uuids',
+        online('Admin').replace('1', '0'),
+        'Unknown command',
+    ],
+]) {
+    test(`player-list uses the IDs when ${title}`, async () => {
+        const bot = await makeBot({ 'player-list': FAST });
+        const commands = answer(bot, (c) => {
+            if (c === command) {
+                return online(`Steve (${ID})`);
+            }
 
-        return command === 'minecraft:list'
-            ? plain
-            : online(`Admin, x (${ID})`);
+            return c === command.replace(' uuids', '') ? plain : others;
+        });
+        const join = record(bot, 'player-list:join');
+        bot.emit('connected');
+        await waitFor(() => commands.length > 12);
+        assert.deepEqual(names(join), ['Steve']);
+        assert.equal(commands.at(-1), command);
     });
-    const join = record(bot, 'player-list:join');
-    bot.emit('connected');
-    await waitFor(() => commands.length > 12);
-    assert.deepEqual(names(join), []);
-    plain = online('Steve');
-    await waitFor(() => join.length === 1);
-    assert.deepEqual(names(join), ['Steve']);
-});
+}
 
 for (const [title, later] of [
     ['before the others', `x (${ID}), Steve`],
