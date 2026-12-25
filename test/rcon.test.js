@@ -21,6 +21,7 @@ async function start(serverOptions, rconOptions, controlOptions = {}) {
             ...rconOptions,
         },
     });
+    bot.refusalDelayMs = 20;
     const seen = Object.fromEntries(
         ['connected', 'disconnected', 'shutdown', 'rcon:error'].map((e) => [
             e,
@@ -257,7 +258,7 @@ test('rcon:request does not send a command that is too long', async () => {
 
 const NOT_CONNECTED = { code: 'BOT_CONTROL_NOT_CONNECTED' };
 
-test('rejects commands at once until the login succeeds', async () => {
+test('rejects commands until the login succeeds', async () => {
     const { bot, seen, server } = await start({ reply: () => 'ok' });
     let login;
     server.onLogin = (socket, id) =>
@@ -324,7 +325,7 @@ test('a command list during an outage fails quietly', async () => {
         bot.emit('player-list:join', { player: 'p' });
     }
     await assert.rejects(bot.commandSequence(['a', 'b']), NOT_CONNECTED);
-    await sleep(20);
+    await sleep(50);
     assert.deepEqual(unhandled, []);
     // Connections of earlier tests can still log that they closed.
     const about = logs.map(String).filter((line) => /command/i.test(line));
@@ -333,6 +334,7 @@ test('a command list during an outage fails quietly', async () => {
 
 test('follows the login no matter in which order plugins load', async () => {
     const bot = await makeBot({}); // Without the bot-control plugin
+    bot.refusalDelayMs = 20;
     const requests = record(bot, 'rcon:request');
     bot.emit('rcon:authenticate');
     bot.command('sent', { timeoutMs: 10 }).catch(() => {});
@@ -340,4 +342,32 @@ test('follows the login no matter in which order plugins load', async () => {
     bot.emit('rcon:disconnect');
     await assert.rejects(bot.command('refused'), NOT_CONNECTED);
     assert.equal(requests.length, 1);
+});
+
+test('a refused command is not sent when the connection comes back', async () => {
+    const bot = await makeBot({});
+    bot.refusalDelayMs = 50;
+    const requests = record(bot, 'rcon:request');
+    const refused = bot.command('refused');
+    bot.emit('rcon:authenticate');
+    bot.command('sent', { timeoutMs: 10 }).catch(() => {});
+    assert.deepEqual(
+        requests.map(({ body }) => body),
+        ['sent'],
+    );
+    await assert.rejects(refused, NOT_CONNECTED);
+    assert.equal(requests.length, 1);
+});
+
+test('a plugin that keeps trying does not keep the bot busy', async () => {
+    const bot = await makeBot({});
+    assert.equal(bot.refusalDelayMs, 1000);
+    bot.refusalDelayMs = 50;
+    const end = Date.now() + 200;
+    let attempts = 0;
+    while (Date.now() < end) {
+        await assert.rejects(bot.command('x'), NOT_CONNECTED);
+        attempts++;
+    }
+    assert.ok(attempts <= 5, `${attempts} attempts`);
 });

@@ -109,7 +109,8 @@ for (const [mode, owner, uid, expected] of [
     [0o711, 1000, 1000, ''],
     [0o604, 1000, 1000, 'read'],
     [0o640, 1000, 1000, 'read'],
-    [0o640, 1001, 1000, 'read'],
+    [0o600, 1001, 1000, 'read and write'],
+    [0o400, 1001, 0, 'read and write'],
     [0o640, 0, 1000, ''],
     [0o640, 0, 0, 'read'],
     [0o644, 0, 1000, 'read'],
@@ -327,6 +328,38 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
             }
         },
     );
+}
+
+for (const command of ['short', 'x'.repeat(2000)]) {
+    test(`a plugin that repeats a refused command does not freeze the bot: ${command.length} bytes`, async () => {
+        const plugin = await save(
+            'loop.mjs',
+            `export default (bot) => {
+                (async () => {
+                    while (true) {
+                        try { await bot.command('${command}'); } catch {}
+                    }
+                })();
+            }`,
+        );
+        const server = await fakeRcon();
+        let child;
+        const done = runWithServer(server, {
+            plugin,
+            onChild: (c) => (child = c),
+        });
+        await waitFor(
+            () => server.commands.includes('list uuids'),
+            'connection',
+            5000,
+        );
+        child.kill();
+        assert.equal((await done).code, 0);
+
+        // While it can not connect, the loop must not keep it running either.
+        server.close();
+        assert.equal((await runWithServer(server, { plugin })).code, 1);
+    });
 }
 
 test('a forgotten timer does not keep the bot alive after it gives up', async () => {

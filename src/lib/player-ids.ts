@@ -17,9 +17,10 @@ const LIST_RESPONSE =
 
 // "name (unique ID)", up to a comma or the end. Names are never split at a
 // comma, so a strange name with one is ignored as a whole. The text before it
-// must not be able to pass off the rest as a separate player.
+// must not be able to pass off the rest as a separate player. The "y" flag stops
+// the search at the first failure, or long lists without IDs would take ages.
 const ENTRY =
-    /(.*?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:, |$)/gs;
+    /(.*?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:, |$)/gsy;
 
 /**
  * Parses the response to "list uuids".

@@ -10,11 +10,11 @@ The plain `list` command shows display names, which can include team prefixes an
 * players with different IDs have the same name, even if only the case is different. All of them are ignored,
 * the ID was made from another name. Only the IDs of servers in offline mode allow this check.
 
-If the list shows more names than there are players, everyone is ignored, because one of the names is forged. If a part of the list can not be read, the bot does not use it and keeps the players it knows until the next update. A list with fewer names than players is fine, because some plugins hide players.
+If the list shows more names than there are players, everyone is ignored, because one of the names is forged. If a part of the list can not be read, the bot does not use it and keeps the players it knows until the next update. A list with fewer names than players is fine, because some plugins hide players. One gap remains: a few plugins allow account names with spaces, commas, and brackets. While a player is hidden, an account named `Admin (<unique ID>), x` then counts as two players, and one of them is `Admin`.
 
 This is not proof of who a player is. With an online-mode server, only Mojang can tell which name belongs to an ID, and the bot does not ask. With an offline-mode server, anyone can join under any name. A plugin that changes the account name itself, not only the displayed one, can still pass a player off as somebody who is not online. If that somebody is online, both are ignored.
 
-Servers that do not support `list uuids`, such as those before Minecraft 1.8.1, still work. The bot prints a warning, checks for unique IDs again every 30 updates, and meanwhile uses `list`, where it can not detect a nickname that is the name of another player. In that list, names can be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
+To find out if the server supports `list uuids`, the bot compares it with the same command without `uuids` after each connection. Servers that do not support it, such as those before Minecraft 1.8.1, still work. The bot prints a warning, checks for unique IDs again every 30 updates, and meanwhile uses `list`, where it can not detect a nickname that is the name of another player. In that list, names can be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
 
 ## Requires
 

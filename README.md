@@ -14,7 +14,7 @@ RCON gives full control of the server and is not encrypted, password included. K
 
 The configuration also decides what code the bot runs, so nobody else may change it. Keep it in a folder that only you can write to, because anyone who can write to the folder can replace the file.
 
-The bot warns at the start when other users can read or write the file, but keeps running. It does not check the folder, and checks nothing on Windows. If root owns the file and the bot reads it through its group (`chmod 640`), there is no warning.
+The bot warns at the start when other users can read or write the file, but keeps running. It does not check the folder, and checks nothing on Windows. If root owns the file and the bot reads it through its group (`chmod 640`), there is no warning. If the file belongs to a user other than root or the one that runs the bot, there is always a warning. In a container, this can be your own user outside of it.
 
 Files mounted into a container, such as Kubernetes secrets and config maps, are often readable by everyone inside it. The warning is harmless when nothing else runs in the container. To avoid it in Kubernetes, set `defaultMode: 0400` for the volume. Its files belong to root, so if the bot runs as another user, also set `fsGroup` in the pod's `securityContext` to let the bot read them.
 
@@ -163,7 +163,7 @@ export default function (bot, config) {
 
 Set `import` to the absolute path of the file. Relative paths start from the bot's own `dist/lib` directory, which is why the built-in plugins use `../plugins/`. Plugins run with the same access as the bot, so only load ones you trust.
 
-`bot.command()` returns a promise, which fails when the command does. Always handle that with `.catch()`, or the bot crashes. While there is no connection, commands fail at once with the code `BOT_CONTROL_NOT_CONNECTED`. Wait for the `connected` event before trying again.
+`bot.command()` returns a promise, which fails when the command does. Always handle that with `.catch()`, or the bot crashes. While there is no connection, commands fail after a second with the code `BOT_CONTROL_NOT_CONNECTED`. Better wait for the `connected` event before trying again.
 
 When the bot gives up, it emits `shutdown`. Clear your timers and close your files then. Whatever is still running after 2 seconds is cut off.
 
@@ -173,7 +173,7 @@ When the bot gives up, it emits `shutdown`. Clear your timers and close your fil
 * The exit code is 0 after Ctrl-C or SIGTERM. Before, the signal ended the process, which shells report as 130 or 143.
 * Players are listed by account name instead of by the name shown in the game. Players with a nickname or a team prefix, who may have been ignored before, now get commands.
 * Players whose account name has unusual characters are ignored, such as `foo-bar` on an offline-mode server. See [player-list](docs/player-list.md) for the rules.
-* For plugins: commands fail at once while there is no connection. Before, they waited for the timeout and could hold up other commands after a reconnect.
+* For plugins: commands fail after a second while there is no connection. Before, they waited for the timeout and could hold up other commands after a reconnect.
 
 ## Development
 

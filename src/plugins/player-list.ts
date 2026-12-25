@@ -33,6 +33,7 @@ export default function register(
     // The command that works on this connection, once that is known.
     let listCommand: string | null = null;
     let pollsWithoutIds = 0;
+    let warnedAboutMissingIds = false;
     let ignoredNames = new Set<string>();
 
     function warnAboutIgnored(ignored: Map<string, string>) {
@@ -85,6 +86,9 @@ export default function register(
             return response;
         }
 
+        // Every nickname contained an ID, so check again at the next poll.
+        let hasIdenticalList = false;
+
         if (
             listCommand !== LIST_WITHOUT_IDS ||
             ++pollsWithoutIds % POLLS_BETWEEN_ID_CHECKS === 0
@@ -95,18 +99,37 @@ export default function register(
             );
 
             for (const command of commands) {
-                const result = parsePlayerIds(await send(command));
+                const response = await send(command);
+                const result = parsePlayerIds(response);
 
-                if (result && (result.players.size || result.ignored.size)) {
-                    // An empty list does not show if there would be IDs. Once
-                    // there are, never go back to a list without them.
+                if (!result?.complete) {
+                    continue;
+                }
+
+                // An empty list does not show if there would be IDs.
+                const isEmpty = !result.players.size && !result.ignored.size;
+
+                if (!isEmpty && command !== listCommand) {
+                    // Servers can ignore "uuids", and a nickname can contain
+                    // an ID. Then the list is the same without "uuids". Ask
+                    // again to be sure that nobody joined or left meanwhile.
+                    const plain = await send(command.replace(' uuids', ''));
+
+                    if ((await send(command)) !== response) {
+                        return null;
+                    }
+
+                    if (plain === response) {
+                        hasIdenticalList = true;
+                        continue;
+                    }
+
+                    // From now on, never go back to a list without IDs.
                     listCommand = command;
                 }
 
-                if (result?.complete) {
-                    warnAboutIgnored(result.ignored);
-                    return result.players;
-                }
+                warnAboutIgnored(result.ignored);
+                return result.players;
             }
 
             if (listCommand && listCommand !== LIST_WITHOUT_IDS) {
@@ -116,8 +139,12 @@ export default function register(
 
         const names = parsePlayerNames(await send(LIST_WITHOUT_IDS));
 
-        if (names && !listCommand) {
+        if (names && !hasIdenticalList) {
             listCommand = LIST_WITHOUT_IDS;
+        }
+
+        if (names && !warnedAboutMissingIds) {
+            warnedAboutMissingIds = true;
             console.warn(
                 'Warning: the server does not list unique IDs of players. A player whose nickname is the name of another player can not be detected.',
             );
@@ -194,6 +221,7 @@ export default function register(
     botControl.on('connected', () => {
         listCommand = null;
         pollsWithoutIds = 0;
+        warnedAboutMissingIds = false;
         pollPlayerList(++session);
         emitStats();
     });

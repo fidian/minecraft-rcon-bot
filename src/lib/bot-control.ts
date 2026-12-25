@@ -111,6 +111,7 @@ interface CommandOptions {
 
 export class BotControl {
     commandTimeoutMs = 10000;
+    refusalDelayMs = 1000; // Before the promise of a command that can not be sent rejects
     private activeListeners = 0;
     private connected = false; // Logged in and able to send commands
     private debug = this.debugLogger('bot-control');
@@ -174,8 +175,8 @@ export class BotControl {
      * @param options Command options.
      * @returns A promise that resolves with the server's response or rejects
      * if the timeout expires. Commands that are too long for the server are
-     * rejected without sending them. While there is no connection, all commands
-     * are rejected at once.
+     * rejected without sending them, and so are all commands while there is no
+     * connection. These rejections come after a short delay.
      */
     command(
         command: string,
@@ -187,11 +188,10 @@ export class BotControl {
         if (!this.connected) {
             // Not an error in the log, as this can happen many times in a row.
             this.debug('Not connected, rejecting command: %s', command);
-            const err: NodeJS.ErrnoException = new Error(
+            return this.refuse(
+                'BOT_CONTROL_NOT_CONNECTED',
                 'Command rejected: not connected',
             );
-            err.code = 'BOT_CONTROL_NOT_CONNECTED';
-            return Promise.reject(err);
         }
 
         const problem = commandLengthProblem(command);
@@ -199,9 +199,7 @@ export class BotControl {
         if (problem) {
             // Log it here because the plugins ignore failed commands.
             console.error(`${problem}. Not sent.`);
-            const err: NodeJS.ErrnoException = new Error(problem);
-            err.code = 'BOT_CONTROL_COMMAND_TOO_LONG';
-            return Promise.reject(err);
+            return this.refuse('BOT_CONTROL_COMMAND_TOO_LONG', problem);
         }
 
         return new Promise<string>((resolve, reject) => {
@@ -367,6 +365,20 @@ export class BotControl {
                 body: commandInfo.command,
             });
         }
+    }
+
+    /**
+     * Rejects after a delay. A plugin that tries again right after a failure
+     * would otherwise never let the bot do anything else, such as connecting.
+     */
+    private refuse(code: string, message: string): Promise<never> {
+        const err: NodeJS.ErrnoException = new Error(message);
+        err.code = code;
+
+        return new Promise((_, reject) => {
+            // This must not keep the bot running after it gave up.
+            setTimeout(() => reject(err), this.refusalDelayMs).unref();
+        });
     }
 
     // Call this after a command is done (either resolved or rejected)

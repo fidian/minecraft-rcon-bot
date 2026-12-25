@@ -73,6 +73,11 @@ export function accessByOthers(
         return '';
     }
 
+    if (owner !== uid && owner !== 0) {
+        // The owner can change the mode at any time.
+        return 'read and write';
+    }
+
     // When root owns the file, the group is how the bot gets to read it. That
     // is a normal, safe setup. The bot never needs to write.
     const groupIsForBot = owner === 0 && uid !== 0;
