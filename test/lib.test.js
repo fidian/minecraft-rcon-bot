@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+    chmod,
+    mkdtemp,
+    readdir,
+    readlink,
+    rm,
+    symlink,
+    writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -8,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { fakeRcon } from './helpers/fake-rcon.js';
 import { answer, logs, sleep, waitFor } from './helpers/util.js';
 import { BotControl, parseDuration } from '../dist/lib/bot-control.js';
-import { isReadableByOthers, loadConfig } from '../dist/lib/load-config.js';
+import { accessByOthers, loadConfig } from '../dist/lib/load-config.js';
 import { loadPlugin } from '../dist/lib/load-plugin.js';
 
 let dir;
@@ -28,9 +36,13 @@ const run = (args, options = {}) =>
         const child = execFile(
             process.execPath,
             [BIN, ...args],
-            { timeout: 5000, ...options },
+            // Longer than any waitFor(). The bot handles other signals.
+            { timeout: 10000, killSignal: 'SIGKILL', ...options },
             (err, stdout, stderr) =>
-                resolve({ code: err?.code ?? 0, output: stdout + stderr }),
+                resolve({
+                    code: err ? (err.code ?? err.signal) : 0,
+                    output: stdout + stderr,
+                }),
         );
         options.onChild?.(child);
     });
@@ -92,27 +104,42 @@ test('loadConfig accepts YAML and JSON', async () => {
     await assert.rejects(loadConfig(bot, join(dir, 'missing')), /ENOENT/);
 });
 
-for (const [mode, uid, expected, name] of [
-    [0o600, 1000, false, 'only the owner'],
-    [0o604, 1000, true, 'everyone'],
-    [0o640, 1000, true, 'a group, own file'],
-    [0o622, 1000, false, 'others can write but not read'],
-    [0o711, 1000, false, 'others can execute but not read'],
-    [0o640, 0, false, "a group, root's file"],
-    [0o644, 0, true, "everyone, root's file"],
+for (const [mode, owner, uid, expected] of [
+    [0o600, 1000, 1000, ''],
+    [0o711, 1000, 1000, ''],
+    [0o604, 1000, 1000, 'read'],
+    [0o640, 1000, 1000, 'read'],
+    [0o640, 1001, 1000, 'read'],
+    [0o640, 0, 1000, ''],
+    [0o640, 0, 0, 'read'],
+    [0o644, 0, 1000, 'read'],
+    [0o600, 0, 0, ''],
+    [0o602, 1000, 1000, 'write'],
+    [0o620, 1000, 1000, 'write'],
+    [0o660, 0, 1000, 'write'],
+    [0o666, 1000, 1000, 'read and write'],
 ]) {
-    test(`isReadableByOthers: ${name}`, () => {
+    test(`accessByOthers: ${mode.toString(8)}, owner ${owner}, bot ${uid}`, () => {
         // File type bits, as in a real mode, must not matter.
-        const stats = { mode: 0o100000 | mode, uid };
-        assert.equal(isReadableByOthers(stats, 1000), expected);
-        assert.equal(isReadableByOthers(stats, undefined), false, 'Windows');
+        const stats = { mode: 0o100000 | mode, uid: owner };
+        assert.equal(accessByOthers(stats, uid), expected);
+        assert.equal(accessByOthers(stats, undefined), '', 'Windows');
     });
 }
 
-test('isReadableByOthers: root running the bot', () => {
-    assert.equal(isReadableByOthers({ mode: 0o600, uid: 0 }, 0), false);
-    assert.equal(isReadableByOthers({ mode: 0o640, uid: 0 }, 0), true);
-});
+test(
+    'loadConfig closes the file',
+    { skip: process.platform !== 'linux' },
+    async () => {
+        const path = await save('closed.yaml', '- import: a\n');
+        await loadConfig(bot, path);
+        const fds = await readdir('/proc/self/fd');
+        const files = await Promise.all(
+            fds.map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => '')),
+        );
+        assert.ok(!files.some((file) => file.endsWith('/closed.yaml')));
+    },
+);
 
 test(
     'loadConfig warns when others can read the file, also through a link',
@@ -227,11 +254,14 @@ test('command line connects using the config file', async () => {
     assert.ok(!/password|: test/.test(output));
 });
 
-async function runWithServer(server, { delay = '20ms', onChild } = {}) {
+async function runWithServer(
+    server,
+    { delay = '20ms', plugin = '../plugins/stats.js', onChild } = {},
+) {
     const path = await save(
         'exit.yaml',
         `- import: "../plugins/bot-control.js"
-- import: "../plugins/stats.js"
+- import: "${plugin}"
 - import: "../plugins/player-list.js"
 - import: "../plugins/rcon.js"
   config: { host: 127.0.0.1, port: ${server.port}, password: test, reconnectDelayDuration: ${delay}, retryConnectionAttempts: 2 }
@@ -298,3 +328,34 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
         },
     );
 }
+
+test('a forgotten timer does not keep the bot alive after it gives up', async () => {
+    const plugin = await save(
+        'timer.mjs',
+        `export default (bot) => {
+            setInterval(() => {}, 1000);
+            bot.on('shutdown', () => setTimeout(() => console.log('cleaned up'), 50));
+        }`,
+    );
+    const server = await fakeRcon();
+    server.close();
+    for (const signal of [null, 'SIGTERM']) {
+        let child;
+        let output = '';
+        const done = runWithServer(server, {
+            plugin,
+            onChild: (c) => {
+                child = c;
+                c.stdout.on('data', (data) => (output += data));
+            },
+        });
+        await waitFor(() => /cleaned up/.test(output), 'cleanup', 5000);
+        if (signal) {
+            child.kill(signal);
+        }
+        const result = await done;
+        assert.equal(result.code, 1);
+        assert.equal(child.signalCode, null);
+        assert.equal(/Received SIGTERM/.test(result.output), signal !== null);
+    }
+});

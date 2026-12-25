@@ -22,3 +22,14 @@ const ACCOUNT_NAME = /^(?=.{1,16}$)[.+-]?\w+$/;
 export function isAccountName(name: string): boolean {
     return ACCOUNT_NAME.test(name);
 }
+
+/**
+ * Quotes a name for the log. Escapes everything outside of printable ASCII, so
+ * a name can not control the terminal or look like another one.
+ */
+export function printable(name: string): string {
+    return JSON.stringify(name).replace(
+        /[^\x20-\x7e]/g,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+}

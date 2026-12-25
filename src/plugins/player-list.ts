@@ -1,13 +1,16 @@
 import { BotControl, parseDuration, z } from '../lib/bot-control.js';
 import { parsePlayerIds } from '../lib/player-ids.js';
-import { isSafePlayerName } from '../lib/player-name.js';
+import { isSafePlayerName, printable } from '../lib/player-name.js';
 
 // Shows nicknames and team prefixes, so it is only the last resort.
 const LIST_WITHOUT_IDS = 'list';
 
 // In order of preference. Plugins such as EssentialsX replace "list" with their
 // own. The prefix gets the original on servers that support plugins.
-const LIST_COMMANDS = ['list uuids', 'minecraft:list uuids', LIST_WITHOUT_IDS];
+const LISTS_WITH_IDS = ['list uuids', 'minecraft:list uuids'];
+
+// While using the last resort, how often to check if there are IDs after all.
+const POLLS_BETWEEN_ID_CHECKS = 30;
 
 export default function register(
     botControl: BotControl,
@@ -29,6 +32,7 @@ export default function register(
     let session = 0;
     // The command that works on this connection, once that is known.
     let listCommand: string | null = null;
+    let pollsWithoutIds = 0;
     let ignoredNames = new Set<string>();
 
     function warnAboutIgnored(ignored: Map<string, string>) {
@@ -36,7 +40,7 @@ export default function register(
 
         for (const name of names.difference(ignoredNames)) {
             console.warn(
-                `Ignoring player ${JSON.stringify(name)}: ${ignored.get(name)}`,
+                `Ignoring player ${printable(name)}: ${ignored.get(name)}`,
             );
         }
 
@@ -70,50 +74,63 @@ export default function register(
     async function fetchPlayers(
         pollSession: number,
     ): Promise<Map<string, string> | null> {
-        for (const command of listCommand ? [listCommand] : LIST_COMMANDS) {
-            const response = await botControl
-                .command(command)
-                .catch(() => null);
+        async function send(command: string): Promise<string> {
+            const response = await botControl.command(command);
 
-            if (response === null || pollSession !== session) {
-                // A failure says nothing about what the server supports.
-                return null;
+            if (pollSession !== session) {
+                throw new Error('Disconnected');
             }
 
             debug('Received response to "%s": %s', command, response);
+            return response;
+        }
 
-            if (command === LIST_WITHOUT_IDS) {
-                const names = parsePlayerNames(response);
+        if (
+            listCommand !== LIST_WITHOUT_IDS ||
+            ++pollsWithoutIds % POLLS_BETWEEN_ID_CHECKS === 0
+        ) {
+            // Start with the one that worked last time.
+            const commands = LISTS_WITH_IDS.toSorted(
+                (a, b) => Number(b === listCommand) - Number(a === listCommand),
+            );
 
-                if (names && !listCommand) {
-                    listCommand = command;
-                    console.warn(
-                        'Warning: the server does not list unique IDs of players. A player whose nickname is the name of another player can not be detected.',
-                    );
-                }
+            for (const command of commands) {
+                const result = parsePlayerIds(await send(command));
 
-                return names;
-            }
-
-            const result = parsePlayerIds(response);
-
-            if (result) {
-                if (result.players.size || result.ignored.size) {
+                if (result && (result.players.size || result.ignored.size)) {
                     // An empty list does not show if there would be IDs. Once
                     // there are, never go back to a list without them.
                     listCommand = command;
                 }
 
-                warnAboutIgnored(result.ignored);
-                return result.players;
+                if (result?.complete) {
+                    warnAboutIgnored(result.ignored);
+                    return result.players;
+                }
+            }
+
+            if (listCommand && listCommand !== LIST_WITHOUT_IDS) {
+                return null;
             }
         }
 
-        return null;
+        const names = parsePlayerNames(await send(LIST_WITHOUT_IDS));
+
+        if (names && !listCommand) {
+            listCommand = LIST_WITHOUT_IDS;
+            console.warn(
+                'Warning: the server does not list unique IDs of players. A player whose nickname is the name of another player can not be detected.',
+            );
+        }
+
+        return names;
     }
 
     async function pollPlayerList(pollSession: number) {
-        const newPlayersOnline = await fetchPlayers(pollSession);
+        // A failure says nothing about what the server supports.
+        const newPlayersOnline = await fetchPlayers(pollSession).catch(
+            () => null,
+        );
 
         if (pollSession !== session) {
             // Disconnected while waiting, so we should ignore this response
@@ -126,7 +143,15 @@ export default function register(
             let changed = false;
 
             for (const [player, id] of playersOnline) {
-                if (newPlayersOnline.get(player) === id) {
+                const newId = newPlayersOnline.get(player);
+
+                if (newId === id) {
+                    continue;
+                }
+
+                if (newId && !id) {
+                    // Same player, but now the server lists IDs.
+                    playersOnline.set(player, newId);
                     continue;
                 }
 
@@ -168,6 +193,7 @@ export default function register(
 
     botControl.on('connected', () => {
         listCommand = null;
+        pollsWithoutIds = 0;
         pollPlayerList(++session);
         emitStats();
     });

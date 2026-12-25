@@ -4,19 +4,22 @@ import { isAccountName } from './player-name.js';
 export interface PlayerIds {
     players: Map<string, string>; // Account name to unique ID
     ignored: Map<string, string>; // Listed name to the reason it is ignored
+    complete: boolean; // False when only a part of the list could be read
 }
 
 // Minecraft 1.8 to 1.12: There are 1/20 players online:
 // 1.13 and newer: There are 1 of a max of 20 players online:
-// Some of the newer versions do not have the second "of".
+// Some of the newer versions do not have the second "of". Servers with plugins
+// can end every message with a line break. Nothing else may be removed, or
+// a strange name could turn into a valid one.
 const LIST_RESPONSE =
-    /^There are (\d+)(?:\/\d+| of a max(?: of)? \d+) players online:(.*)$/s;
+    /^There are (\d+)(?:\/\d+ players online:\n?| of a max(?: of)? \d+ players online: ?)(.*?)\n?$/s;
 
 // "name (unique ID)", up to a comma or the end. Names are never split at a
 // comma, so a strange name with one is ignored as a whole. The text before it
 // must not be able to pass off the rest as a separate player.
 const ENTRY =
-    /(.*?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:, |$)/gsy;
+    /(.*?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:, |$)/gs;
 
 /**
  * Parses the response to "list uuids".
@@ -32,7 +35,7 @@ export function parsePlayerIds(response: string): PlayerIds | null {
     }
 
     const count = Number(match[1]);
-    const list = match[2].trim();
+    const list = match[2];
     const entries = [...list.matchAll(ENTRY)];
 
     if (list && !entries.length) {
@@ -40,6 +43,10 @@ export function parsePlayerIds(response: string): PlayerIds | null {
         return null;
     }
 
+    // Everything must have been read, without a separator at the end. The count
+    // can be higher than the number of entries because plugins hide players.
+    const length = entries.reduce((sum, [text]) => sum + text.length, 0);
+    const complete = length === list.length && !list.endsWith(', ');
     const players = new Map<string, string>();
     const ignored = new Map<string, string>();
     // The server looks up names without regard to case.
@@ -65,7 +72,7 @@ export function parsePlayerIds(response: string): PlayerIds | null {
         }
     }
 
-    return { players, ignored };
+    return { players, ignored, complete };
 }
 
 // Servers in offline mode make version 3 IDs out of the name. Mojang's IDs are

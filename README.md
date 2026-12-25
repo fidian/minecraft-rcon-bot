@@ -12,9 +12,11 @@ Requires Node.js 22 or newer.
 
 RCON gives full control of the server and is not encrypted, password included. Keep the port off the internet by running the bot on the same machine or a trusted network. The configuration file contains the password, so make it readable only by you: `chmod 600 config.yaml`
 
-The bot warns at the start when other users can read the file, but keeps running. It does not check this on Windows. If root owns the file and the bot reads it through its group (`chmod 640`), there is no warning.
+The configuration also decides what code the bot runs, so nobody else may change it. Keep it in a folder that only you can write to, because anyone who can write to the folder can replace the file.
 
-Files mounted into a container, such as Kubernetes secrets and config maps, are often readable by everyone inside it. The warning is harmless when nothing else runs in the container. To avoid it, mount the file with a stricter mode, such as `defaultMode: 0400` for a Kubernetes secret, and make sure the bot's user can still read it.
+The bot warns at the start when other users can read or write the file, but keeps running. It does not check the folder, and checks nothing on Windows. If root owns the file and the bot reads it through its group (`chmod 640`), there is no warning.
+
+Files mounted into a container, such as Kubernetes secrets and config maps, are often readable by everyone inside it. The warning is harmless when nothing else runs in the container. To avoid it in Kubernetes, set `defaultMode: 0400` for the volume. Its files belong to root, so if the bot runs as another user, also set `fsGroup` in the pod's `securityContext` to let the bot read them.
 
 ## Running
 
@@ -24,7 +26,7 @@ minecraft-rcon-bot config.yaml
 
 When the connection drops, the bot tries again (`retryConnectionAttempts` times, waiting `reconnectDelayDuration` between attempts) and then exits with code 1. A wrong password counts as a failed attempt. Set `DEBUG=*` to see everything it does. That output includes every command and response.
 
-The exit code is 1 when the bot gives up or can't start, for example because of a mistake in the configuration. It is 0 when you stop it with Ctrl-C or SIGTERM. Service managers that restart on failure, such as systemd with `Restart=on-failure` or Docker with `--restart on-failure`, therefore start the bot again after it gives up, and keep doing so while the Minecraft server is off. With systemd, `RestartSec=60` adds a pause. With Docker, `--restart on-failure:10` limits the number of restarts.
+The exit code is 1 when the bot gives up or can't start, for example because of a mistake in the configuration. It is 0 when you stop it with Ctrl-C or SIGTERM, unless it had already given up. Service managers that restart on failure, such as systemd with `Restart=on-failure` or Docker with `--restart on-failure`, therefore start the bot again after it gives up, and keep doing so while the Minecraft server is off. With systemd, `RestartSec=60` adds a pause. With Docker, `--restart on-failure:10` limits the number of restarts.
 
 ## Configuration
 
@@ -145,6 +147,8 @@ Minecraft accepts at most 1,446 bytes per command and closes the connection when
 
 Player names are placed into commands, so the bot asks the server for account names with `list uuids` and ignores players whose name could be false or unsafe. See [player-list](docs/player-list.md) for the rules and for what a nickname plugin can still do.
 
+If you use Floodgate, keep its `username-prefix`. With an empty prefix, a Bedrock Edition player can have the same name as a Java Edition player, and the bot would treat one as the other.
+
 ### Writing a Plugin
 
 A plugin is a JavaScript module whose default export receives the bot and the plugin's settings.
@@ -158,6 +162,15 @@ export default function (bot, config) {
 ```
 
 Set `import` to the absolute path of the file. Relative paths start from the bot's own `dist/lib` directory, which is why the built-in plugins use `../plugins/`. Plugins run with the same access as the bot, so only load ones you trust.
+
+When the bot gives up, it emits `shutdown`. Clear your timers and close your files then. Whatever is still running after 2 seconds is cut off.
+
+## Upgrading to 2.0
+
+* The exit code is 1 after the bot gives up. It was 0, so a service manager that restarts on failure now starts the bot again. See [Running](#running).
+* The exit code is 0 after Ctrl-C or SIGTERM. Before, the signal ended the process, which shells report as 130 or 143.
+* Players are listed by account name instead of by the name shown in the game. Players with a nickname or a team prefix, who may have been ignored before, now get commands.
+* Players whose account name has unusual characters are ignored, such as `foo-bar` on an offline-mode server. See [player-list](docs/player-list.md) for the rules.
 
 ## Development
 

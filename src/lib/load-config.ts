@@ -43,9 +43,11 @@ async function readConfig(path: string): Promise<string> {
     const file = await open(path);
 
     try {
-        if (isReadableByOthers(await file.stat(), process.getuid?.())) {
+        const access = accessByOthers(await file.stat(), process.getuid?.());
+
+        if (access) {
             console.warn(
-                `Warning: other users can read ${path}, which can contain the RCON password. Make it readable only by the user that runs the bot.`,
+                `Warning: other users can ${access} ${path}. It can contain the RCON password and decides what code the bot runs. Only the user that runs the bot should have access.`,
             );
         }
 
@@ -56,23 +58,28 @@ async function readConfig(path: string): Promise<string> {
 }
 
 /**
- * Tells whether users other than the one running the bot can read a file.
+ * Tells what users other than the one running the bot can do with a file.
  *
  * @param stats The file's mode and owner.
  * @param uid The user running the bot, undefined on Windows, where the mode
- * says nothing about who can read the file.
+ * says nothing about who has access.
+ * @returns "read", "write", "read and write", or an empty string.
  */
-export function isReadableByOthers(
+export function accessByOthers(
     { mode, uid: owner }: { mode: number; uid: number },
     uid: number | undefined,
-): boolean {
+): string {
     if (uid === undefined) {
-        return false;
+        return '';
     }
 
-    // When somebody else owns the file, such as root, the group is probably how
-    // the bot gets access. That is a normal, safe setup.
-    return (mode & 0o004) !== 0 || ((mode & 0o040) !== 0 && owner === uid);
+    // When root owns the file, the group is how the bot gets to read it. That
+    // is a normal, safe setup. The bot never needs to write.
+    const groupIsForBot = owner === 0 && uid !== 0;
+    const read = mode & (groupIsForBot ? 0o004 : 0o044);
+    const write = mode & 0o022;
+
+    return [read && 'read', write && 'write'].filter(Boolean).join(' and ');
 }
 
 function parseYaml(content: string): unknown {

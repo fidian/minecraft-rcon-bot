@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { parsePlayerIds } from '../dist/lib/player-ids.js';
+import { printable } from '../dist/lib/player-name.js';
 import {
     answer,
     logs,
@@ -53,8 +54,15 @@ for (const [version, header] of [
                 ['.Bedrock_1', BEDROCK_ID],
             ],
             ignored: new Map(),
+            complete: true,
         });
-        assert.deepEqual(parsed(header), { players: [], ignored: new Map() });
+        // Some servers end each message with a line break.
+        assert.deepEqual(parsed(`${text}\n`), parsed(text));
+        assert.deepEqual(parsed(header), {
+            players: [],
+            ignored: new Map(),
+            complete: true,
+        });
     });
 }
 
@@ -111,6 +119,10 @@ for (const [title, players, accepted] of [
     ['a rank', [['[Admin] Notch', ID]], []],
     ['a selector', [['@a', ID]], []],
     ['a line break', [['Notch\n', ID]], []],
+    ['a leading space', [[' Notch', ID]], []],
+    ['a leading line break', [['\nNotch', ID]], []],
+    ['a leading no-break space', [['\u00a0Notch', ID]], []],
+    ['a leading byte order mark', [['\ufeffNotch', ID]], []],
     ['a letter that looks the same', [['Nоtch', ID]], []],
     ['16 characters', [['a'.repeat(16), ID]], ['a'.repeat(16)]],
     ['17 characters', [['.' + 'a'.repeat(16), ID]], []],
@@ -133,6 +145,46 @@ test('parsePlayerIds rejects an entry hidden in a name', () => {
     const result = parsePlayerIds(list([`Notch (${ID}), x`, ID2]));
     assert.equal(result.players.size, 0);
     assert.deepEqual([...result.ignored.keys()], ['Notch', 'x']);
+});
+
+test('parsePlayerIds reads the header of a server with line breaks', () => {
+    const text = `There are 1/20 players online:\nNotch (${ID})\n`;
+    assert.deepEqual(parsed(text).players, [['Notch', ID]]);
+});
+
+test('parsePlayerIds accepts fewer entries than the count', () => {
+    // Plugins hide players. The rest of the list is still good.
+    const text = `There are 3 of a max of 20 players online: Notch (${ID})`;
+    assert.deepEqual(parsed(text), {
+        players: [['Notch', ID]],
+        ignored: new Map(),
+        complete: true,
+    });
+});
+
+for (const [title, rest] of [
+    ['a separator', ', '],
+    ['half an entry', `, ok (${ID2.slice(1)}`],
+    ['a name without ID', ', ok'],
+    ['text after an ID', `, ok (${ID2})x`],
+]) {
+    test(`parsePlayerIds notices a list that ends with ${title}`, () => {
+        const text = online(`Notch (${ID})${rest}`).replace('1', '2');
+        assert.equal(parsePlayerIds(text).complete, false);
+    });
+}
+
+test('parsePlayerIds does not find a player inside of an entry', () => {
+    // Without ID, "x" must not become a separate player or lend its place.
+    const text = online(`x, Notch (${ID})`).replace('1', '2');
+    assert.deepEqual(parsed(text).players, []);
+});
+
+test('printable escapes everything outside of printable ASCII', () => {
+    assert.equal(
+        printable('a\u009b\u007f\u202e\n"é'),
+        '"a\\u009b\\u007f\\u202e\\n\\"\\u00e9"',
+    );
 });
 
 test('player-list reports players joining and leaving', async () => {
@@ -177,7 +229,13 @@ for (const [title, without, hostile] of [
     [
         'with IDs',
         false,
-        list(['@a', ID], ['"},{text:"x"', ID], ['admin:x', ID], ['ok_1', ID2]),
+        list(
+            ['@a', ID],
+            ['"},{text:"x"', ID],
+            ['admin:x', ID],
+            ['ok_1', ID2],
+            ['\u009b', ID],
+        ),
     ],
     [
         'without IDs',
@@ -202,6 +260,7 @@ for (const [title, without, hostile] of [
         );
         const count = (pattern) => logs.filter(([m]) => pattern.test(m)).length;
         assert.equal(count(/^Ignoring player "@a"/), 1, 'warns only once');
+        assert.equal(count(/[^\x20-\x7e]/), 0, 'escapes names in the log');
         assert.equal(count(/does not list unique IDs/), without ? 1 : 0);
     });
 }
@@ -222,7 +281,81 @@ test('player-list uses the original command when a plugin replaces it', async ()
     assert.equal(commands.filter((c) => c === 'list uuids').length, 1);
 });
 
-test('player-list never falls back after it has seen IDs', async () => {
+for (const [title, first, joined] of [
+    ['players', list(['fidian', ID]), ['fidian']],
+    ['only ignored players', list(['@a', ID]), []],
+    ['half a list', online(`Notch (${ID}), `), []],
+]) {
+    test(`player-list never falls back after an ID list with ${title}`, async () => {
+        const bot = await makeBot({ 'player-list': FAST });
+        let response = first;
+        const commands = answer(bot, () => response);
+        const join = record(bot, 'player-list:join');
+        const leave = record(bot, 'player-list:leave');
+        bot.emit('connected');
+        await waitFor(() => commands.length > 2);
+        response = online('Notch');
+        const n = commands.length;
+        await waitFor(() => commands.length > n + 5);
+        assert.deepEqual([names(join), leave], [joined, []]);
+        // It tries both, because the one that worked could be replaced.
+        assert.ok(commands.slice(n).includes('list uuids'));
+        assert.ok(commands.slice(n).includes('minecraft:list uuids'));
+        assert.ok(!commands.includes('list'));
+    });
+}
+
+test('player-list moves on when the command that worked is replaced', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    let working = 'list uuids';
+    const commands = answer(bot, (c) =>
+        c === working ? list(['fidian', ID]) : 'Unknown command',
+    );
+    const join = record(bot, 'player-list:join');
+    const leave = record(bot, 'player-list:leave');
+    bot.emit('connected');
+    await waitFor(() => join.length === 1);
+    working = 'minecraft:list uuids';
+    await waitFor(() => commands.filter((c) => c === working).length > 3);
+    assert.deepEqual(new Set(commands.slice(-3)), new Set([working]));
+    assert.deepEqual([names(join), leave], [['fidian'], []]);
+});
+
+test('player-list goes back to IDs after an odd answer', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    const commands = answer(bot, (c) => {
+        if (c === 'list') {
+            return online('fidian, Notch');
+        }
+        return commands.length < 3 ? 'Error' : list(['fidian', ID]);
+    });
+    const join = record(bot, 'player-list:join');
+    const leave = record(bot, 'player-list:leave');
+    bot.emit('connected');
+    await waitFor(() => leave.length === 1);
+    const n = commands.length;
+    await waitFor(() => commands.length > n + 3);
+    assert.deepEqual(new Set(commands.slice(n)), new Set(['list uuids']));
+    // The real player stays, without being greeted again.
+    assert.deepEqual(names(join), ['fidian', 'Notch']);
+    assert.deepEqual(names(leave), ['Notch']);
+});
+
+test('player-list is not settled by an empty list', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    let players = '';
+    const commands = answer(bot, () => online(players));
+    const join = record(bot, 'player-list:join');
+    bot.emit('connected');
+    await waitFor(() => commands.length > 2);
+    assert.deepEqual(new Set(commands), new Set(['list uuids']));
+    players = 'fidian'; // An old server that ignores "uuids"
+    await waitFor(() => join.length === 1);
+    assert.deepEqual(names(join), ['fidian']);
+    assert.equal(commands.at(-1), 'list');
+});
+
+test('player-list starts over after a reconnect', async () => {
     const bot = await makeBot({ 'player-list': FAST });
     let response = list(['fidian', ID]);
     const commands = answer(bot, () => response);
@@ -230,12 +363,45 @@ test('player-list never falls back after it has seen IDs', async () => {
     const leave = record(bot, 'player-list:leave');
     bot.emit('connected');
     await waitFor(() => join.length === 1);
-    response = online('Notch');
-    const n = commands.length;
-    await waitFor(() => commands.length > n + 3);
-    assert.deepEqual([...new Set(commands)], ['list uuids']);
-    assert.deepEqual([names(join), leave], [['fidian'], []]);
     bot.emit('disconnected');
+    response = online('fidian'); // Now a server without IDs
+    commands.length = 0;
+    bot.emit('connected');
+    await waitFor(() => join.length === 2);
+    assert.deepEqual(commands.slice(0, 3), [
+        'list uuids',
+        'minecraft:list uuids',
+        'list',
+    ]);
+    assert.deepEqual(names(join), ['fidian', 'fidian']);
+    assert.deepEqual(names(leave), ['fidian']);
+});
+
+test('player-list keeps one polling loop after a quick reconnect', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    let active = 0;
+    let most = 0;
+    bot.command = async () => {
+        most = Math.max(most, ++active);
+        await sleep(20);
+        active--;
+        return list(['fidian', ID]);
+    };
+    for (let i = 0; i < 3; i++) {
+        bot.emit('connected');
+        await sleep(5);
+        bot.emit('disconnected');
+    }
+    bot.emit('connected');
+    await sleep(30); // The old commands are done
+    most = 0;
+    await sleep(100);
+    assert.equal(most, 1);
+    bot.emit('disconnected');
+    await sleep(30);
+    most = 0;
+    await sleep(50);
+    assert.equal(most, 0, 'stops after the last disconnect');
 });
 
 test('player-list does not fall back after a timeout or an empty list', async () => {
@@ -260,7 +426,7 @@ test('player-list survives responses that are not a player list', async () => {
     const join = record(bot, 'player-list:join');
     bot.emit('connected');
     await waitFor(() => join.length === 1);
-    bot.emit('disconnected');
+    assert.deepEqual(names(join), ['fidian']);
 });
 
 test('player-list ignores a response from before a disconnect', async () => {
@@ -273,6 +439,19 @@ test('player-list ignores a response from before a disconnect', async () => {
     respond(list(['fidian', ID]));
     await sleep(30);
     assert.equal(join.length, 0);
+});
+
+test('player-list sends nothing after a late response', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    const waiting = [];
+    bot.command = () => new Promise((resolve) => waiting.push(resolve));
+    bot.emit('connected');
+    bot.emit('disconnected');
+    bot.emit('connected');
+    assert.equal(waiting.length, 2);
+    waiting[0]('Unknown command'); // Would lead to the next command
+    await sleep(30);
+    assert.equal(waiting.length, 2);
 });
 
 test('player-position emits only when the block position changes', async () => {
