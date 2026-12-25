@@ -139,7 +139,7 @@ Strings are sent as commands and numbers are delays in milliseconds. Placeholder
 * [rcon](docs/rcon.md): Connects to the Minecraft server using rcon and executes commands.
 * [stats](docs/stats.md): Logs statistics about the bot at a configurable interval.
 
-Player names are placed into commands, so the bot ignores players whose listed name is not 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`. This stops a player on an offline-mode server from being called `@a`, for example. Team prefixes and nicknames with other characters also cause a player to be ignored, and the bot logs a warning.
+Player names are placed into commands, so the bot asks the server for account names with `list uuids` and ignores players whose name could be false or unsafe. See [player-list](docs/player-list.md) for the rules and for what a nickname plugin can still do.
 
 ### Writing a Plugin
 

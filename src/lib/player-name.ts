@@ -10,3 +10,15 @@ const SAFE_PLAYER_NAME = /^[\w.+-]{1,16}$/;
 export function isSafePlayerName(name: string): boolean {
     return SAFE_PLAYER_NAME.test(name);
 }
+
+// Java Edition names, optionally after the prefix that Floodgate gives to
+// Bedrock Edition players. The prefix counts toward the length.
+const ACCOUNT_NAME = /^(?=.{1,16}$)[.+-]?\w+$/;
+
+/**
+ * Stricter than isSafePlayerName(), for lists that show account names instead
+ * of nicknames.
+ */
+export function isAccountName(name: string): boolean {
+    return ACCOUNT_NAME.test(name);
+}

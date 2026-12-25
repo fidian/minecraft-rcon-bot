@@ -2,7 +2,19 @@
 
 Scans the list of connected players and emits events when players join or leave the server.
 
-Names that are not safe to use in commands are ignored with a warning. A name must be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
+## Names and Nicknames
+
+The plain `list` command shows display names, which can include team prefixes and nicknames. The bot therefore uses `list uuids`, which shows account names and unique IDs. If a plugin such as EssentialsX has replaced the command, the bot uses `minecraft:list uuids`. A player is ignored, with a warning, when
+
+* the name is not a valid account name: 1 to 16 letters, numbers, or `_`. The first character can also be `.`, `+`, or `-`, for the prefix that Floodgate gives to Bedrock Edition players,
+* players with different IDs have the same name, even if only the case is different. All of them are ignored,
+* the ID was made from another name. Only the IDs of servers in offline mode allow this check.
+
+If the list shows more names than there are players, everyone is ignored, because one of the names is forged.
+
+This is not proof of who a player is. With an online-mode server, only Mojang can tell which name belongs to an ID, and the bot does not ask. With an offline-mode server, anyone can join under any name. A plugin that changes the account name itself, not only the displayed one, can still pass a player off as somebody who is not online. If that somebody is online, both are ignored.
+
+Servers that do not support `list uuids`, such as those before Minecraft 1.8.1, still work. The bot prints a warning and uses `list`, where it can not detect a nickname that is the name of another player. In that list, names can be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
 
 ## Requires
 
