@@ -156,6 +156,11 @@ export default function register(
             if (listCommand && listCommand !== LIST_WITHOUT_IDS) {
                 return null;
             }
+
+            // Names without IDs can not be trusted until that is certain.
+            if (checkAgain && !identicalList) {
+                return null;
+            }
         }
 
         // Do not ask again when there is an answer already. Nicknames could have
@@ -164,7 +169,7 @@ export default function register(
             identicalList ?? (await send(LIST_WITHOUT_IDS)),
         );
 
-        if (names && !identicalList && !checkAgain) {
+        if (names && !identicalList) {
             listCommand = LIST_WITHOUT_IDS;
         }
 

@@ -576,7 +576,14 @@ for (const [title, replies, joined, start] of [
         'an error instead of the plain list',
         [`x (${ID})`, null, null, 'Steve'],
         ['Steve'],
-        ['list uuids', 'list', 'minecraft:list uuids', 'list', 'list uuids'],
+        [
+            'list uuids',
+            'list',
+            'minecraft:list uuids',
+            // Not "list": the names can not be trusted yet.
+            'list uuids',
+            'minecraft:list uuids',
+        ],
     ],
     [
         'the answer that was compared',
