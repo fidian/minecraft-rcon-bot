@@ -353,6 +353,7 @@ for (const command of ['short', 'x'.repeat(2000)]) {
             'connection',
             5000,
         );
+        await sleep(1500); // Until the first refusal, and some more
         child.kill();
         assert.equal((await done).code, 0);
 
@@ -361,6 +362,34 @@ for (const command of ['short', 'x'.repeat(2000)]) {
         assert.equal((await runWithServer(server, { plugin })).code, 1);
     });
 }
+
+test('a plugin can wait for a refused command during its setup', async () => {
+    const server = await fakeRcon();
+    const plugin = await save(
+        'caught.mjs',
+        `export default async (bot) => {
+            await bot.command('early').catch(() => console.log('refused'));
+        }`,
+    );
+    let child;
+    const done = runWithServer(server, {
+        plugin,
+        onChild: (c) => (child = c),
+    });
+    await waitFor(() => server.commands.length, 'connection', 5000);
+    child.kill();
+    const { code, output } = await done;
+    assert.equal(code, 0);
+    assert.match(output, /refused[^]*Authentication successful/);
+
+    await save('uncaught.mjs', `export default (bot) => bot.command('early');`);
+    const failed = await runWithServer(server, {
+        plugin: join(dir, 'uncaught.mjs'),
+    });
+    server.close();
+    assert.equal(failed.code, 1);
+    assert.match(failed.output, /Error initializing.*not connected/);
+});
 
 test('a forgotten timer does not keep the bot alive after it gives up', async () => {
     const plugin = await save(

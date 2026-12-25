@@ -14,7 +14,7 @@ If the list shows more names than there are players, everyone is ignored, becaus
 
 This is not proof of who a player is. With an online-mode server, only Mojang can tell which name belongs to an ID, and the bot does not ask. With an offline-mode server, anyone can join under any name. A plugin that changes the account name itself, not only the displayed one, can still pass a player off as somebody who is not online. If that somebody is online, both are ignored.
 
-To find out if the server supports `list uuids`, the bot compares it with the same command without `uuids` after each connection. Servers that do not support it, such as those before Minecraft 1.8.1, still work. The bot prints a warning, checks for unique IDs again every 30 updates, and meanwhile uses `list`, where it can not detect a nickname that is the name of another player. In that list, names can be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
+To find out if the server supports `list uuids`, the bot compares it with the same command without `uuids` after each connection, and again when the list looks odd. If both are the same, the server has no unique IDs. Servers that do not support it, such as those before Minecraft 1.8.1, still work. The bot prints a warning, checks for unique IDs again every 30 updates, and meanwhile uses `list`, where it can not detect a nickname that is the name of another player. In that list, names can be 1 to 16 letters, numbers, `_`, `.`, `+`, or `-`.
 
 ## Requires
 

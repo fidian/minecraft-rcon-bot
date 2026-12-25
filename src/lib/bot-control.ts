@@ -120,6 +120,8 @@ export class BotControl {
     private lastCommand: CommandInfo | null = null; // Received at least one packet but not yet resolved
     private lastRequestId = 0;
     private queuedCommands: CommandInfo[] = [];
+    private refusals = new Set<NodeJS.Timeout>(); // Rejections that are waiting
+    private stopping = false;
 
     constructor() {
         this.on('ready', () => {
@@ -132,6 +134,11 @@ export class BotControl {
         });
         this.on('rcon:disconnect', () => {
             this.connected = false;
+        });
+        // From now on, refused commands must not keep the process alive.
+        this.on('shutdown', () => {
+            this.stopping = true;
+            this.refusals.forEach((timer) => timer.unref());
         });
     }
 
@@ -376,8 +383,17 @@ export class BotControl {
         err.code = code;
 
         return new Promise((_, reject) => {
-            // This must not keep the bot running after it gave up.
-            setTimeout(() => reject(err), this.refusalDelayMs).unref();
+            const timer = setTimeout(() => {
+                this.refusals.delete(timer);
+                reject(err);
+            }, this.refusalDelayMs);
+            this.refusals.add(timer);
+
+            // Before that, a plugin can wait for this while it is set up, when
+            // nothing else keeps the process alive yet.
+            if (this.stopping) {
+                timer.unref();
+            }
         });
     }
 

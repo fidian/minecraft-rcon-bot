@@ -1,5 +1,5 @@
 import { BotControl, parseDuration, z } from '../lib/bot-control.js';
-import { parsePlayerIds } from '../lib/player-ids.js';
+import { parsePlayerIds, playerCount } from '../lib/player-ids.js';
 import { isSafePlayerName, printable } from '../lib/player-name.js';
 
 // Shows nicknames and team prefixes, so it is only the last resort.
@@ -86,8 +86,10 @@ export default function register(
             return response;
         }
 
-        // Every nickname contained an ID, so check again at the next poll.
-        let hasIdenticalList = false;
+        // The list without IDs, if it is the same as the one with IDs.
+        let identicalList: string | undefined;
+        // It is not certain yet that the server has no IDs.
+        let checkAgain = false;
 
         if (
             listCommand !== LIST_WITHOUT_IDS ||
@@ -102,34 +104,53 @@ export default function register(
                 const response = await send(command);
                 const result = parsePlayerIds(response);
 
-                if (!result?.complete) {
+                const isLocked = command === listCommand;
+
+                if (result?.complete) {
+                    // An empty list does not show if there would be IDs.
+                    const isEmpty =
+                        !result.players.size && !result.ignored.size;
+
+                    if (isEmpty || (isLocked && !result.joined)) {
+                        warnAboutIgnored(result.ignored);
+                        return result.players;
+                    }
+                } else if (!isLocked || playerCount(response) === null) {
                     continue;
                 }
 
-                // An empty list does not show if there would be IDs.
-                const isEmpty = !result.players.size && !result.ignored.size;
+                // Servers can ignore "uuids", and a nickname can contain an ID.
+                // Then the list is the same without "uuids". Ask again to be
+                // sure that nothing changed meanwhile.
+                const plain = await send(command.replace(' uuids', ''));
 
-                if (!isEmpty && command !== listCommand) {
-                    // Servers can ignore "uuids", and a nickname can contain
-                    // an ID. Then the list is the same without "uuids". Ask
-                    // again to be sure that nobody joined or left meanwhile.
-                    const plain = await send(command.replace(' uuids', ''));
-
-                    if ((await send(command)) !== response) {
-                        return null;
-                    }
-
-                    if (plain === response) {
-                        hasIdenticalList = true;
-                        continue;
-                    }
-
-                    // From now on, never go back to a list without IDs.
-                    listCommand = command;
+                if (playerCount(plain) === null) {
+                    checkAgain = true;
+                    continue;
                 }
 
-                warnAboutIgnored(result.ignored);
-                return result.players;
+                if (
+                    playerCount(plain) !== playerCount(response) ||
+                    (await send(command)) !== response
+                ) {
+                    return null;
+                }
+
+                if (plain === response) {
+                    identicalList ??= plain;
+
+                    if (isLocked) {
+                        // A nickname changed at the wrong moment and made it
+                        // look like there were IDs.
+                        listCommand = null;
+                    }
+                } else if (result?.complete) {
+                    // From now on, never go back to a list without IDs, unless
+                    // it turns out that "uuids" makes no difference.
+                    listCommand = command;
+                    warnAboutIgnored(result.ignored);
+                    return result.players;
+                }
             }
 
             if (listCommand && listCommand !== LIST_WITHOUT_IDS) {
@@ -137,9 +158,13 @@ export default function register(
             }
         }
 
-        const names = parsePlayerNames(await send(LIST_WITHOUT_IDS));
+        // Do not ask again when there is an answer already. Nicknames could have
+        // changed since it was compared.
+        const names = parsePlayerNames(
+            identicalList ?? (await send(LIST_WITHOUT_IDS)),
+        );
 
-        if (names && !hasIdenticalList) {
+        if (names && !identicalList && !checkAgain) {
             listCommand = LIST_WITHOUT_IDS;
         }
 

@@ -5,6 +5,9 @@ export interface PlayerIds {
     players: Map<string, string>; // Account name to unique ID
     ignored: Map<string, string>; // Listed name to the reason it is ignored
     complete: boolean; // False when only a part of the list could be read
+    // True when an entry looks like several. That is a strange name, or a name
+    // without an ID in front of one that contains an ID.
+    joined: boolean;
 }
 
 // Minecraft 1.8 to 1.12: There are 1/20 players online:
@@ -21,6 +24,16 @@ const LIST_RESPONSE =
 // the search at the first failure, or long lists without IDs would take ages.
 const ENTRY =
     /(.*?) \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)(?:, |$)/gsy;
+
+/**
+ * Returns the number of players in the response to any of the original list
+ * commands, or null when it is something else, such as an error.
+ */
+export function playerCount(response: string): number | null {
+    const match = LIST_RESPONSE.exec(response);
+
+    return match && Number(match[1]);
+}
 
 /**
  * Parses the response to "list uuids".
@@ -73,7 +86,12 @@ export function parsePlayerIds(response: string): PlayerIds | null {
         }
     }
 
-    return { players, ignored, complete };
+    return {
+        players,
+        ignored,
+        complete,
+        joined: entries.some(([, name]) => name.includes(', ')),
+    };
 }
 
 // Servers in offline mode make version 3 IDs out of the name. Mojang's IDs are

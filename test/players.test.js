@@ -37,8 +37,12 @@ const death = (x, dimension = 'minecraft:overworld') =>
 const names = (seen) => seen.map((e) => e.player);
 
 /** Answers like a server that knows "uuids", where everybody has a nickname. */
-const withIds = (reply) => (command) =>
-    command.endsWith(' uuids') ? reply(command) : online('Nickname');
+const withIds = (reply) => (command) => {
+    const response = reply(command);
+    return command.endsWith(' uuids')
+        ? response
+        : response.replace(/\w+( \([0-9a-f-]{36}\))?(?=, |$)/g, 'Nickname');
+};
 // What the bot sends to find out that the server really lists IDs.
 const PROBE = ['list uuids', 'list', 'list uuids'];
 
@@ -61,6 +65,7 @@ for (const [version, header] of [
             ],
             ignored: new Map(),
             complete: true,
+            joined: false,
         });
         // Some servers end each message with a line break.
         assert.deepEqual(parsed(`${text}\n`), parsed(text));
@@ -68,6 +73,7 @@ for (const [version, header] of [
             players: [],
             ignored: new Map(),
             complete: true,
+            joined: false,
         });
     });
 }
@@ -165,6 +171,7 @@ test('parsePlayerIds accepts fewer entries than the count', () => {
         players: [['Notch', ID]],
         ignored: new Map(),
         complete: true,
+        joined: false,
     });
 });
 
@@ -284,8 +291,8 @@ for (const [title, without, hostile] of [
 test('player-list uses the original command when a plugin replaces it', async () => {
     const bot = await makeBot({ 'player-list': FAST });
     const commands = answer(bot, (c) =>
-        c === 'minecraft:list uuids'
-            ? list(['fidian', ID])
+        c.startsWith('minecraft:')
+            ? withIds(() => list(['fidian', ID]))(c)
             : 'There are 1 out of maximum 20 players online.default: Notch',
     );
     const join = record(bot, 'player-list:join');
@@ -324,24 +331,26 @@ for (const [title, first, joined] of [
         // It tries both, because the one that worked could be replaced.
         assert.ok(commands.slice(n).includes('list uuids'));
         assert.ok(commands.slice(n).includes('minecraft:list uuids'));
-        assert.ok(!commands.slice(n).includes('list'));
     });
 }
 
 test('player-list moves on when the command that worked is replaced', async () => {
     const bot = await makeBot({ 'player-list': FAST });
-    let working = 'list uuids';
+    let working = 'list';
     const commands = answer(bot, (c) =>
-        c === working ? list(['fidian', ID]) : 'Unknown command',
+        c.startsWith(working)
+            ? withIds(() => list(['fidian', ID]))(c)
+            : 'Unknown command',
     );
     const join = record(bot, 'player-list:join');
     const leave = record(bot, 'player-list:leave');
     bot.emit('connected');
     await waitFor(() => join.length === 1);
-    working = 'minecraft:list uuids';
-    await waitFor(() => commands.filter((c) => c === working).length > 3);
-    assert.equal(commands.at(-1), working);
-    assert.ok(!commands.slice(3).includes('list'));
+    working = 'minecraft:list';
+    await waitFor(
+        () => commands.filter((c) => c.startsWith(working)).length > 5,
+    );
+    assert.equal(commands.at(-1), 'minecraft:list uuids');
     assert.deepEqual([names(join), leave], [['fidian'], []]);
 });
 
@@ -561,6 +570,78 @@ for (const [title, before, after, joined] of [
         assert.equal(warnings.length, 1);
     });
 }
+
+for (const [title, replies, joined, start] of [
+    [
+        'an error instead of the plain list',
+        [`x (${ID})`, null, null, 'Steve'],
+        ['Steve'],
+        ['list uuids', 'list', 'minecraft:list uuids', 'list', 'list uuids'],
+    ],
+    [
+        'the answer that was compared',
+        [`x (${ID})`, `x (${ID})`, `x (${ID})`, null, 'Admin'],
+        ['Admin'],
+        [...PROBE, 'minecraft:list uuids', 'list uuids'],
+    ],
+]) {
+    test(`player-list handles ${title}`, async () => {
+        const bot = await makeBot({ 'player-list': FAST });
+        const commands = answer(bot, () => {
+            const reply = replies.length > 1 ? replies.shift() : replies[0];
+            return reply === null ? 'An error occurred' : online(reply);
+        });
+        const join = record(bot, 'player-list:join');
+        bot.emit('connected');
+        await waitFor(() => commands.length > 4);
+        assert.deepEqual(commands.slice(0, 5), start);
+        await waitFor(() => join.length === 1);
+        assert.deepEqual(names(join), joined);
+    });
+}
+
+for (const [title, later] of [
+    ['before the others', `x (${ID}), Steve`],
+    ['after the others', `Steve, x (${ID})`],
+    ['who left', 'Steve'],
+]) {
+    test(`player-list recovers from a nickname that changed for one answer, ${title}`, async () => {
+        const bot = await makeBot({ 'player-list': FAST });
+        const replies = [`x (${ID})`, 'y'];
+        let players = `x (${ID})`;
+        const commands = answer(bot, () =>
+            online(replies.shift() ?? players).replace('1', '3'),
+        );
+        const join = record(bot, 'player-list:join');
+        const leave = record(bot, 'player-list:leave');
+        bot.emit('connected');
+        await waitFor(() => commands.length > 6);
+        assert.deepEqual(names(join), ['x'], 'it was fooled');
+        players = later;
+        await waitFor(() => join.length === 2);
+        assert.deepEqual(names(join), ['x', 'Steve']);
+        assert.deepEqual(names(leave), ['x']);
+        await waitFor(() => commands.filter((c) => c === 'list').length > 5);
+        assert.equal(join.length, 2);
+    });
+}
+
+test('player-list starts counting and warning again after a reconnect', async () => {
+    const bot = await makeBot({ 'player-list': FAST });
+    const commands = answer(bot, () => online('Steve'));
+    const warnings = () =>
+        logs.filter(([m]) => /does not list unique/.test(m)).length;
+    logs.length = 0;
+    bot.emit('connected');
+    await waitFor(() => commands.length > 12);
+    bot.emit('disconnected');
+    assert.equal(warnings(), 1);
+    commands.length = 0;
+    bot.emit('connected');
+    await waitFor(() => commands.length > 33);
+    assert.equal(warnings(), 2);
+    assert.equal(commands.indexOf('list uuids', 1), 32);
+});
 
 test('player-list waits when the list changes while it looks for IDs', async () => {
     const bot = await makeBot({ 'player-list': FAST });
